@@ -139,7 +139,7 @@ Venera 的漫画加载由两层协同完成：
 | --- | --- | --- |
 | `comic_sources/copy_manga.js` | `1.5.0` | 1. **双通道架构（默认 `web_first`：网页端优先 + App API 自动互补）**：阅读章节优先走网页端 `contentKey` + 动态 `.disposablePass` AES-128-CBC 解密（含完整 PKCS7 去填充与密钥持久化缓存），连续翻话 0.5s~1.2s 加载且彻底规避 App API `210` 40 秒阻塞；支持在源设置中切换 `web_first` / `app_first` / `web_only` / `app_only`。<br>2. **完整 `loadInfo` 网页端回退**：当 App API 触发 `210` 时自动切至 `/comic/{id}` + `/comicdetail/{id}/chapters`，并内置 210 冷却窗口避免反复撞墙。<br>3. **修复 App API 协议与配置**：默认升级至最新官方版本 `3.1.1`、`api.copy202601.com`、`auto_clear_device_info: true`；修复 `refreshAppApi()` 持久化更新动态 API/App 版本/网页域名（`www.manga2026.xyz`）；`getReqID()` 增加 5 分钟缓存；修复 `sendComment` 异常抛出与静态属性引用；补充 `ComicDetails.url` 及 `comic.link`。 |
 | `comic_sources/wnacg.js` | `1.1.0` | 1. **适配新版发布页**：依次尝试 `wn01.link`、`wnacglink.com`、`wnacglink.net` 及 `/config.json`，精准解析 `window.__INITIAL_CONFIG__.sites`（兼容 `DEFAULT_CONFIG` 与旧版 `<a>` 回退）。<br>2. **域名持久化 + 自动选择与故障转移**：刷新后的域名写入 `cached_domains` 持久化，默认选择 `auto` 模式并内置最新验证域名兜底；遇超时/403/5xx 自动切换下一条可用线路并记忆当前健康域名。<br>3. **URL 规范化与健壮性修复**：新增 `normalizeUrl` 彻底取代易截断的 `substring` 拼接；精准解析 `imglist` 并过滤占位提示图 `shoucang.jpg`；修复收藏夹 `.html.html` 拼写错误；所有 `HtmlDocument` 均用 `try/finally` 确保释放零泄漏；补充 `ComicDetails.url`、`comic.link` 与图片/缩略图 `Referer` 头。 |
-| `comic_sources/index.json` | — | 提供符合 Venera 规范的漫画源索引清单，方便通过仓库 URL 直接订阅或导入更新。 |
+| `comic_sources/index.json` | — | 提供完整的 33 个漫画源订阅清单：拷贝漫画（`1.5.0`）与绅士漫画（`1.1.0`）指向本仓库优化版，其余 31 个官方图源（禁漫、E-Hentai、Picacg、包子漫画、nhentai、MangaDex 等）直接引用上游 `venera-configs` jsDelivr 地址，切换订阅源后不丢失任何原有图源。 |
 
 ---
 

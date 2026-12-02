@@ -65,6 +65,7 @@ class JsEngine with _JSEngineApi, JsUiApi, Init {
   }
 
   void resetDio() {
+    RHttpAdapter.resetClient();
     _dio = AppDio(BaseOptions(
         responseType: ResponseType.plain, validateStatus: (status) => true));
   }

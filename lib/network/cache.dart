@@ -77,7 +77,8 @@ class NetworkCacheManager implements Interceptor {
   @override
   void onRequest(
       RequestOptions options, RequestInterceptorHandler handler) async {
-    if (options.method != "GET") {
+    if (options.method != "GET" ||
+        options.responseType == ResponseType.stream) {
       return handler.next(options);
     }
     var cache = getCache(options.uri);
@@ -114,20 +115,28 @@ class NetworkCacheManager implements Interceptor {
         statusCode: 200,
       ));
     } else if (diff < const Duration(hours: 2)) {
-      var o = options.copyWith(
-        method: "HEAD",
-      );
-      var dio = AppDio();
-      var response = await dio.fetch(o);
-      if (response.statusCode == 200 &&
-          compareHeaders(cache.responseHeaders, response.headers.map)) {
-        return handler.resolve(Response(
-          requestOptions: options,
-          data: cache.data,
-          headers: Headers.fromMap(cache.responseHeaders)
-            ..set('venera-cache', 'true'),
-          statusCode: 200,
-        ));
+      try {
+        var o = options.copyWith(
+          method: "HEAD",
+          validateStatus: (_) => true,
+          connectTimeout: const Duration(seconds: 5),
+          receiveTimeout: const Duration(seconds: 5),
+        );
+        var dio = AppDio();
+        var response = await dio.fetch(o);
+        if (response.statusCode == 200 &&
+            compareHeaders(cache.responseHeaders, response.headers.map)) {
+          return handler.resolve(Response(
+            requestOptions: options,
+            data: cache.data,
+            headers: Headers.fromMap(cache.responseHeaders)
+              ..set('venera-cache', 'true'),
+            statusCode: 200,
+          ));
+        }
+      } catch (_) {
+        // Ignore HEAD validation failures (e.g. 405, timeouts, WAF/rate-limit)
+        // and fall through to a normal GET request instead of hanging.
       }
     }
     removeCache(options.uri);

@@ -1,0 +1,40 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  build_android:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rm -rf /opt/hostedtoolcache
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version-file: pubspec.yaml
+          architecture: x64
+      - name: Decode and install certificate (if configured)
+        env:
+          STORE_FILE: ${{ secrets.ANDROID_KEYSTORE }}
+          PROPERTY_FILE: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          if [ -n "$STORE_FILE" ] && [ -n "$PROPERTY_FILE" ]; then
+            echo "$STORE_FILE" | base64 --decode > android/keystore.jks
+            printf '%s\n' "$PROPERTY_FILE" > android/key.properties
+            echo "Using release keystore from GitHub Secrets."
+          else
+            echo "ANDROID_KEYSTORE / ANDROID_KEY_PROPERTIES not set; falling back to debug signing."
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+      - name: Check rust-toolchain.toml
+        run: rustup show
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: venera-android-apks
+          path: build/app/outputs/apk/release/*.apk

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_qjs/flutter_qjs.dart';
+import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/cache_manager.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/consts.dart';
@@ -10,6 +11,73 @@ import 'package:venera/utils/image.dart';
 import 'app_dio.dart';
 
 abstract class ImageDownloader {
+  static AppDio? _sharedDioInstance;
+  static bool _sharedDioInitialized = false;
+
+  static AppDio get _sharedDio {
+    if (_sharedDioInstance == null ||
+        (!_sharedDioInitialized && App.isInitialized)) {
+      _sharedDioInstance = AppDio();
+      _sharedDioInitialized = App.isInitialized;
+    }
+    return _sharedDioInstance!;
+  }
+
+  static const int _maxConcurrentComicImages = 6;
+  static int _activeComicImageRequests = 0;
+  static final List<Completer<void>> _comicImageWaitQueue = [];
+
+  static Future<void> _acquireComicImageSlot(CancelToken? cancelToken) async {
+    if (cancelToken?.isCancelled == true) {
+      throw DioException.requestCancelled(
+        requestOptions: RequestOptions(),
+        reason: 'Cancelled before download started',
+      );
+    }
+    if (_activeComicImageRequests < _maxConcurrentComicImages) {
+      _activeComicImageRequests++;
+      return;
+    }
+    final completer = Completer<void>();
+    _comicImageWaitQueue.add(completer);
+    cancelToken?.whenCancel.then((_) {
+      if (!completer.isCompleted) {
+        _comicImageWaitQueue.remove(completer);
+        completer.completeError(
+          DioException.requestCancelled(
+            requestOptions: RequestOptions(),
+            reason: 'Cancelled while waiting for download slot',
+          ),
+        );
+      }
+    }, onError: (_) {});
+    await completer.future;
+  }
+
+  static void _releaseComicImageSlot() {
+    while (_comicImageWaitQueue.isNotEmpty) {
+      final next = _comicImageWaitQueue.removeAt(0);
+      if (!next.isCompleted) {
+        next.complete();
+        return;
+      }
+    }
+    if (_activeComicImageRequests > 0) {
+      _activeComicImageRequests--;
+    }
+  }
+
+  static String _normalizeImageUrl(String url) {
+    final trimmed = url.trim();
+    if (trimmed.startsWith('////')) {
+      return 'https://${trimmed.replaceFirst(RegExp(r'^/+'), '')}';
+    }
+    if (trimmed.startsWith('//')) {
+      return 'https:$trimmed';
+    }
+    return trimmed;
+  }
+
   static Stream<ImageDownloadProgress> loadThumbnail(
       String url, String? sourceKey,
       [String? cid]) async* {
@@ -23,6 +91,7 @@ abstract class ImageDownloader {
         totalBytes: data.length,
         imageBytes: data,
       );
+      return;
     }
 
     var configs = <String, dynamic>{};
@@ -31,9 +100,9 @@ abstract class ImageDownloader {
       configs = comicSource?.getThumbnailLoadingConfig?.call(url) ?? {};
     }
     configs['headers'] ??= {};
-    if (configs['headers']['user-agent'] == null &&
-        configs['headers']['User-Agent'] == null) {
-      configs['headers']['user-agent'] = webUA;
+    final headers = Map<String, dynamic>.from(configs['headers'] as Map);
+    if (headers['user-agent'] == null && headers['User-Agent'] == null) {
+      headers['user-agent'] = webUA;
     }
 
     if (((configs['url'] as String?) ?? url).startsWith('cover.') &&
@@ -46,18 +115,16 @@ abstract class ImageDownloader {
       }
     }
 
-    var dio = AppDio(BaseOptions(
-      headers: Map<String, dynamic>.from(configs['headers']),
-      method: configs['method'] ?? 'GET',
-      responseType: ResponseType.stream,
-    ));
-
-    String requestUrl = configs['url'] ?? url;
-    if (requestUrl.startsWith('//')) {
-      requestUrl = 'https:$requestUrl';
-    }
-    var req = await dio.request<ResponseBody>(requestUrl,
-        data: configs['data']);
+    String requestUrl = _normalizeImageUrl(configs['url'] ?? url);
+    var req = await _sharedDio.request<ResponseBody>(
+      requestUrl,
+      data: configs['data'],
+      options: Options(
+        headers: headers,
+        method: configs['method'] ?? 'GET',
+        responseType: ResponseType.stream,
+      ),
+    );
     var stream = req.data?.stream ?? (throw "Error: Empty response body.");
     int? expectedBytes = req.data!.contentLength;
     if (expectedBytes == -1) {
@@ -106,10 +173,16 @@ abstract class ImageDownloader {
     if (_loadingImages.containsKey(cacheKey)) {
       return _loadingImages[cacheKey]!.stream;
     }
+    final cancelToken = CancelToken();
     final stream = _StreamWrapper<ImageDownloadProgress>(
-      _loadComicImage(imageKey, sourceKey, cid, eid),
+      _loadComicImage(imageKey, sourceKey, cid, eid, cancelToken: cancelToken),
       (wrapper) {
         _loadingImages.remove(cacheKey);
+      },
+      onCancel: () {
+        if (!cancelToken.isCancelled) {
+          cancelToken.cancel('Comic image download cancelled');
+        }
       },
     );
     _loadingImages[cacheKey] = stream;
@@ -122,7 +195,8 @@ abstract class ImageDownloader {
   }
 
   static Stream<ImageDownloadProgress> _loadComicImage(
-      String imageKey, String? sourceKey, String cid, String eid) async* {
+      String imageKey, String? sourceKey, String cid, String eid,
+      {CancelToken? cancelToken}) async* {
     final cacheKey = "$imageKey@$sourceKey@$cid@$eid";
     final cache = await CacheManager().findCache(cacheKey);
 
@@ -133,6 +207,7 @@ abstract class ImageDownloader {
         totalBytes: data.length,
         imageBytes: data,
       );
+      return;
     }
 
     Future<Map<String, dynamic>?> Function()? onLoadFailed;
@@ -146,10 +221,15 @@ abstract class ImageDownloader {
     }
     var retryLimit = 5;
     while (true) {
+      var acquiredSlot = false;
       try {
         configs['headers'] ??= {
           'user-agent': webUA,
         };
+        final headers = Map<String, dynamic>.from(configs['headers'] as Map);
+        if (headers['user-agent'] == null && headers['User-Agent'] == null) {
+          headers['user-agent'] = webUA;
+        }
 
         if (configs['onLoadFailed'] is JSInvokable) {
           onLoadFailed = () async {
@@ -162,14 +242,20 @@ abstract class ImageDownloader {
           };
         }
 
-        var dio = AppDio(BaseOptions(
-          headers: configs['headers'],
-          method: configs['method'] ?? 'GET',
-          responseType: ResponseType.stream,
-        ));
+        await _acquireComicImageSlot(cancelToken);
+        acquiredSlot = true;
 
-        var req = await dio.request<ResponseBody>(configs['url'] ?? imageKey,
-            data: configs['data']);
+        final requestUrl = _normalizeImageUrl(configs['url'] ?? imageKey);
+        var req = await _sharedDio.request<ResponseBody>(
+          requestUrl,
+          data: configs['data'],
+          cancelToken: cancelToken,
+          options: Options(
+            headers: headers,
+            method: configs['method'] ?? 'GET',
+            responseType: ResponseType.stream,
+          ),
+        );
         var stream = req.data?.stream ?? (throw "Error: Empty response body.");
         int? expectedBytes = req.data!.contentLength;
         if (expectedBytes == -1) {
@@ -177,12 +263,21 @@ abstract class ImageDownloader {
         }
         var buffer = <int>[];
         await for (var data in stream) {
+          if (cancelToken?.isCancelled == true) {
+            throw DioException.requestCancelled(
+              requestOptions: RequestOptions(path: requestUrl),
+              reason: 'Cancelled while reading response stream',
+            );
+          }
           buffer.addAll(data);
           yield ImageDownloadProgress(
             currentBytes: buffer.length,
             totalBytes: expectedBytes,
           );
         }
+
+        _releaseComicImageSlot();
+        acquiredSlot = false;
 
         if (configs['onResponse'] is JSInvokable) {
           dynamic result = (configs['onResponse'] as JSInvokable)([Uint8List.fromList(buffer)]);
@@ -221,6 +316,13 @@ abstract class ImageDownloader {
         );
         return;
       } catch (e) {
+        if (acquiredSlot) {
+          _releaseComicImageSlot();
+          acquiredSlot = false;
+        }
+        if (cancelToken?.isCancelled == true) {
+          rethrow;
+        }
         if (retryLimit < 0 || onLoadFailed == null) {
           rethrow;
         }
@@ -233,6 +335,9 @@ abstract class ImageDownloader {
         configs = newConfig;
         retryLimit--;
       } finally {
+        if (acquiredSlot) {
+          _releaseComicImageSlot();
+        }
         if (onLoadFailed != null) {
           (configs['onLoadFailed'] as JSInvokable).free();
         }
@@ -250,9 +355,11 @@ class _StreamWrapper<T> {
 
   final void Function(_StreamWrapper<T> wrapper) onClosed;
 
+  final void Function()? onCancel;
+
   bool isClosed = false;
 
-  _StreamWrapper(this._stream, this.onClosed) {
+  _StreamWrapper(this._stream, this.onClosed, {this.onCancel}) {
     _listen();
   }
 
@@ -306,6 +413,7 @@ class _StreamWrapper<T> {
     }
     controllers.clear();
     isClosed = true;
+    onCancel?.call();
   }
 }
 

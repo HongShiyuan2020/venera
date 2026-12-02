@@ -120,6 +120,7 @@ class _ProxySettingViewState extends State<_ProxySettingView> {
             if (type != 'manual') {
               appdata.settings['proxy'] = toProxyStr();
               appdata.saveData();
+              RHttpAdapter.resetClient();
             }
           },
           child: Column(
@@ -221,6 +222,7 @@ class _ProxySettingViewState extends State<_ProxySettingView> {
               if (formKey.currentState?.validate() ?? false) {
                 appdata.settings['proxy'] = toProxyStr();
                 appdata.saveData();
+                RHttpAdapter.resetClient();
                 App.rootContext.pop();
               }
             },
@@ -263,6 +265,7 @@ class __DNSOverridesState extends State<_DNSOverrides> {
     }
     appdata.settings['dnsOverrides'] = map;
     appdata.saveData();
+    RHttpAdapter.resetClient();
     JsEngine().resetDio();
     super.dispose();
   }

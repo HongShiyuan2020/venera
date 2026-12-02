@@ -1,0 +1,16 @@
+[
+  {
+    "name": "拷贝漫画",
+    "fileName": "copy_manga.js",
+    "key": "copy_manga",
+    "version": "1.5.0",
+    "description": "拷贝漫画优化版：支持网页端免210限流通道与App API自动互补、动态API/版本/网页域名刷新"
+  },
+  {
+    "name": "紳士漫畫",
+    "fileName": "wnacg.js",
+    "key": "wnacg",
+    "version": "1.1.0",
+    "description": "绅士漫画优化版：适配新版发布页(__INITIAL_CONFIG__)、域名持久化与自动故障转移、修复URL规范化"
+  }
+]

@@ -84,6 +84,9 @@ class MyLogInterceptor implements Interceptor {
     } else {
       content = response.data.toString();
     }
+    if (content.length > 4096) {
+      content = "${content.substring(0, 4096)}\n...<truncated ${content.length} chars>";
+    }
     Log.addLog(
         (response.statusCode != null && response.statusCode! < 400)
             ? LogLevel.info
@@ -175,10 +178,46 @@ class AppDio with DioMixin {
 }
 
 class RHttpAdapter implements HttpClientAdapter {
-  Future<rhttp.ClientSettings> get settings async {
-    var proxy = await getProxy();
+  static rhttp.RhttpClient? _sharedClient;
+  static String? _sharedClientKey;
+  static Future<rhttp.RhttpClient>? _creatingClient;
+  static String? _creatingClientKey;
 
-    return rhttp.ClientSettings(
+  /// Invalidate the pooled [rhttp.RhttpClient] so the next request creates one
+  /// with updated proxy / DNS / TLS settings.
+  static void resetClient() {
+    _sharedClient = null;
+    _sharedClientKey = null;
+    _creatingClient = null;
+    _creatingClientKey = null;
+  }
+
+  static String _buildSettingsKey(
+    String? proxy,
+    bool sni,
+    bool verifyCertificates,
+    Map<String, List<String>> overrides,
+  ) {
+    final sortedKeys = overrides.keys.toList()..sort();
+    final dnsPart = sortedKeys.map((k) => "$k=${overrides[k]!.join(',')}").join(';');
+    return "${proxy ?? 'direct'}|$sni|$verifyCertificates|$dnsPart";
+  }
+
+  Future<rhttp.RhttpClient> _getClient() async {
+    final proxy = await getProxy();
+    final sni = appdata.settings['sni'] != false;
+    final verifyCertificates = appdata.settings['ignoreBadCertificate'] != true;
+    final overrides = _getOverrides();
+    final key = _buildSettingsKey(proxy, sni, verifyCertificates, overrides);
+
+    if (_sharedClient != null && _sharedClientKey == key) {
+      return _sharedClient!;
+    }
+    if (_creatingClient != null && _creatingClientKey == key) {
+      return _creatingClient!;
+    }
+
+    final clientSettings = rhttp.ClientSettings(
       proxySettings: proxy == null
           ? const rhttp.ProxySettings.noProxy()
           : rhttp.ProxySettings.proxy(proxy),
@@ -189,16 +228,33 @@ class RHttpAdapter implements HttpClientAdapter {
         keepAlivePing: Duration(seconds: 30),
       ),
       throwOnStatusCode: false,
-      dnsSettings: rhttp.DnsSettings.static(overrides: _getOverrides()),
+      dnsSettings: rhttp.DnsSettings.static(overrides: overrides),
       tlsSettings: rhttp.TlsSettings(
-        sni: appdata.settings['sni'] != false,
-        verifyCertificates: appdata.settings['ignoreBadCertificate'] != true,
+        sni: sni,
+        verifyCertificates: verifyCertificates,
       ),
     );
+
+    final future = rhttp.RhttpClient.create(settings: clientSettings);
+    _creatingClient = future;
+    _creatingClientKey = key;
+    try {
+      final client = await future;
+      if (_creatingClientKey == key) {
+        _sharedClient = client;
+        _sharedClientKey = key;
+      }
+      return client;
+    } finally {
+      if (_creatingClientKey == key) {
+        _creatingClient = null;
+        _creatingClientKey = null;
+      }
+    }
   }
 
   static Map<String, List<String>> _getOverrides() {
-    if (!appdata.settings['enableDnsOverrides'] == true) {
+    if (appdata.settings['enableDnsOverrides'] != true) {
       return {};
     }
     var config = appdata.settings["dnsOverrides"];
@@ -227,12 +283,22 @@ class RHttpAdapter implements HttpClientAdapter {
       options.headers['User-Agent'] = "venera/v${App.version}";
     }
 
-    var res = await rhttp.Rhttp.request(
+    rhttp.CancelToken? rhttpCancelToken;
+    if (cancelFuture != null) {
+      rhttpCancelToken = rhttp.CancelToken();
+      cancelFuture.then(
+        (_) => rhttpCancelToken?.cancel(),
+        onError: (_) => rhttpCancelToken?.cancel(),
+      );
+    }
+
+    final client = await _getClient();
+    var res = await client.request(
       method: rhttp.HttpMethod(options.method),
       url: options.uri.toString(),
-      settings: await settings,
       expectBody: rhttp.HttpExpectBody.stream,
       body: requestStream == null ? null : rhttp.HttpBody.stream(requestStream),
+      cancelToken: rhttpCancelToken,
       headers: rhttp.HttpHeaders.rawMap(
         Map.fromEntries(
           options.headers.entries.map(

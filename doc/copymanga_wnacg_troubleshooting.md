@@ -208,4 +208,7 @@ Venera 的漫画加载由两层协同完成：
      - 注：由于签名证书与原官方作者不同，手机若装过官方原版 Venera，首次安装自签版需先备份数据并卸载原版。
    - **Windows 桌面版（通过 GitHub Actions 打包）**：
      - 已新增独立工作流 `.github/workflows/build_windows.yml`（使用 `windows-latest` + Flutter `3.41.4` + Rust `1.85.1` + Inno Setup，调用 `windows/build.py`）。
-     - 进入 GitHub 仓库 **Actions → Build Windows → Run workflow**，完成后下载 `venera-windows-build` 产物（含便携版 `Venera-1.6.3-windows.zip` 与安装包 `Venera-1.6.3-windows-setup.exe`）。
+     - **MSVC 14.52 / Visual Studio 2026（VS 18）编译兼容修复**：GitHub Actions `windows-latest` 升级至 Visual Studio 18（MSVC `14.52.37025`）后，第三方插件 `flutter_inappwebview_windows` 与 `local_auth_windows` 引用的 `<experimental/coroutine>` 会触发硬错误 `error C2338: error STL1011`。
+       - 已在 `windows/CMakeLists.txt` 顶层添加 `add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)`，向所有子项目及插件透传该宏以消除 `STL1011`。
+       - 已为 `windows/build.py` 中的 `flutter build windows`、`tar`、`iscc` 补齐 `check=True`，并用 `try/finally` 确保 `windows/build.iss` 始终正确还原，避免编译失败后继续执行打包造成误导性报错。
+     - 进入 GitHub 仓库 **Actions → Build Windows → Run workflow**，完成后下载 `venera-windows-build` 产物（含便携版 `Venera-1.6.3-windows.zip` 与安装包 `Venera-1.6.3-windows-installer.exe`）。

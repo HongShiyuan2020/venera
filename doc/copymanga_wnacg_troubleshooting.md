@@ -206,3 +206,6 @@ Venera 的漫画加载由两层协同完成：
        - `ANDROID_KEY_PROPERTIES`：`cat android/key.properties` 的内容
      - 进入 GitHub 仓库 **Actions → Build Android APK → Run workflow**，等待构建完成后下载 `venera-android-apks` 产物中的 `venera-1.6.3-arm64-v8a.apk`（或通用包 `venera-1.6.3.apk`）即可。
      - 注：由于签名证书与原官方作者不同，手机若装过官方原版 Venera，首次安装自签版需先备份数据并卸载原版。
+   - **Windows 桌面版（通过 GitHub Actions 打包）**：
+     - 已新增独立工作流 `.github/workflows/build_windows.yml`（使用 `windows-latest` + Flutter `3.41.4` + Rust `1.85.1` + Inno Setup，调用 `windows/build.py`）。
+     - 进入 GitHub 仓库 **Actions → Build Windows → Run workflow**，完成后下载 `venera-windows-build` 产物（含便携版 `Venera-1.6.3-windows.zip` 与安装包 `Venera-1.6.3-windows-setup.exe`）。

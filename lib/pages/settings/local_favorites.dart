@@ -67,6 +67,14 @@ class _LocalFavoritesSettingsState extends State<LocalFavoritesSettings> {
             "read": "Read".tl,
           },
         ).toSliver(),
+        _CallbackSetting(
+          title: "Wireless Sync".tl,
+          subtitle: "Sync local favorites over Wi-Fi / LAN".tl,
+          callback: () {
+            showWirelessFavoritesSync(App.rootContext);
+          },
+          actionTitle: 'Open'.tl,
+        ).toSliver(),
       ],
     );
   }

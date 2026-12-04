@@ -151,6 +151,13 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
                   });
                 },
               ),
+              MenuEntry(
+                icon: Icons.wifi_tethering,
+                text: 'Wireless Sync'.tl,
+                onClick: () {
+                  showWirelessFavoritesSync(App.rootContext);
+                },
+              ),
             ],
           ),
         ],

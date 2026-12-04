@@ -140,6 +140,14 @@ class _AppSettingsState extends State<AppSettings> {
           },
           actionTitle: 'Set'.tl,
         ).toSliver(),
+        _CallbackSetting(
+          title: "Wireless Favorites Sync".tl,
+          subtitle: "Sync local favorites over Wi-Fi / LAN".tl,
+          callback: () {
+            showWirelessFavoritesSync(App.rootContext);
+          },
+          actionTitle: 'Open'.tl,
+        ).toSliver(),
         _SettingPartTitle(
           title: "User".tl,
           icon: Icons.person_outline,

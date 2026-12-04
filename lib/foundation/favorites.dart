@@ -16,6 +16,7 @@ import 'dart:io';
 import 'app.dart';
 import 'comic_source/comic_source.dart';
 import 'comic_type.dart';
+import 'wireless_sync_models.dart';
 
 String _getTimeString(DateTime time) {
   return time.toIso8601String().replaceFirst("T", " ").substring(0, 19);
@@ -202,11 +203,18 @@ class FavoriteItemWithUpdateInfo extends FavoriteItem {
       super.hashCode ^ updateTime.hashCode ^ hasNewUpdate.hashCode;
 }
 
-class LocalFavoritesManager with ChangeNotifier {
+class LocalFavoritesManager with ChangeNotifier implements FavoritesSyncStore {
   factory LocalFavoritesManager() =>
       cache ?? (cache = LocalFavoritesManager._create());
 
   LocalFavoritesManager._create();
+
+  @visibleForTesting
+  factory LocalFavoritesManager.forTesting(Database db) {
+    final manager = LocalFavoritesManager._create();
+    manager.initWithDatabaseForTesting(db);
+    return manager;
+  }
 
   static LocalFavoritesManager? cache;
 
@@ -1238,6 +1246,453 @@ class LocalFavoritesManager with ChangeNotifier {
       set has_new_update = 0
       where id == ? and type == ?;
     """, [id, type.value]);
+  }
+
+  @visibleForTesting
+  void initWithDatabaseForTesting(Database db) {
+    counts = {};
+    _db = db;
+    _db.execute("""
+      create table if not exists folder_order (
+        folder_name text primary key,
+        order_value int
+      );
+    """);
+    _db.execute("""
+      create table if not exists folder_sync (
+        folder_name text primary key,
+        source_key text,
+        source_folder text
+      );
+    """);
+    _rebuildCachesSync();
+  }
+
+  void _rebuildCachesSync() {
+    counts.clear();
+    final newHashedIds = <int, int>{};
+    for (final folder in folderNames) {
+      final rows = _db.select("""
+        select id, type from "$folder";
+      """);
+      counts[folder] = rows.length;
+      for (final row in rows) {
+        final id = row["id"] as String;
+        final type = row["type"] as int;
+        final hash = id.hashCode ^ type;
+        newHashedIds[hash] = (newHashedIds[hash] ?? 0) + 1;
+      }
+    }
+    _hashedIds = newHashedIds;
+  }
+
+  @override
+  int get totalUniqueComics => totalComics;
+
+  @override
+  List<FavoritesFolderBrief> listFolders() {
+    final names = folderNames;
+    return names.map((folder) {
+      final linked = findLinked(folder);
+      return FavoritesFolderBrief(
+        name: folder,
+        count: counts[folder] ?? count(folder),
+        linkedSourceKey: linked.$1,
+      );
+    }).toList();
+  }
+
+  @override
+  FavoritesSyncSnapshot exportSnapshot({
+    required String deviceId,
+    required String deviceName,
+    Set<String>? folderFilter,
+  }) {
+    final allFolderNames = folderNames;
+    final targetFolders = folderFilter == null
+        ? allFolderNames
+        : allFolderNames.where(folderFilter.contains).toList();
+    final syncFolders = <FavoritesSyncFolder>[];
+
+    for (final folder in targetFolders) {
+      final rows = _db.select("""
+        select id, name, author, type, tags, cover_path, time, display_order
+        from "$folder"
+        order by display_order;
+      """);
+      final comics = <FavoritesSyncComic>[];
+      for (var i = 0; i < rows.length; i++) {
+        final row = rows[i];
+        final typeVal = row["type"] as int;
+        final comicType = ComicType(typeVal);
+        String? sourceKey;
+        if (comicType == ComicType.local) {
+          sourceKey = 'local';
+        } else {
+          sourceKey = comicType.comicSource?.key;
+        }
+        final tags = (row["tags"] as String? ?? "")
+            .split(",")
+            .where((e) => e.isNotEmpty)
+            .toList();
+        comics.add(
+          FavoritesSyncComic(
+            id: row["id"] as String,
+            name: row["name"] as String? ?? "",
+            author: row["author"] as String? ?? "",
+            type: typeVal,
+            sourceKey: sourceKey,
+            tags: tags,
+            coverPath: row["cover_path"] as String? ?? "",
+            time: row["time"] as String? ?? _getTimeString(DateTime.now()),
+            displayOrder: row["display_order"] as int? ?? i,
+          ),
+        );
+      }
+      final linked = findLinked(folder);
+      syncFolders.add(
+        FavoritesSyncFolder(
+          name: folder,
+          comics: comics,
+          linkedSourceKey: linked.$1,
+          linkedSourceFolder: linked.$2,
+        ),
+      );
+    }
+
+    return FavoritesSyncSnapshot(
+      deviceId: deviceId,
+      deviceName: deviceName,
+      exportedAt: DateTime.now().toUtc().toIso8601String(),
+      folderOrder: targetFolders,
+      folders: syncFolders,
+    );
+  }
+
+  @override
+  FavoritesSyncMergeResult applySnapshot(
+    FavoritesSyncSnapshot remote, {
+    required bool overwriteFolders,
+    Set<String>? folderFilter,
+    bool updateExistingMetadata = true,
+  }) {
+    int foldersCreated = 0;
+    int foldersUpdated = 0;
+    int comicsAdded = 0;
+    int comicsUpdated = 0;
+    int comicsRemoved = 0;
+    int comicsUnchanged = 0;
+    int localTypeComics = 0;
+
+    final existingFoldersBefore = _getFolderNamesWithDB();
+    final existingFolders = existingFoldersBefore.toSet();
+    final addToStart = appdata.settings['newFavoriteAddTo'] == 'start';
+
+    _db.execute("BEGIN TRANSACTION");
+    try {
+      for (final remoteFolder in remote.folders) {
+        final folder = remoteFolder.name;
+        if (!isValidSyncFolderName(folder)) {
+          continue;
+        }
+        if (folderFilter != null && !folderFilter.contains(folder)) {
+          continue;
+        }
+
+        final isNewFolder = !existingFolders.contains(folder);
+        if (isNewFolder) {
+          _db.execute("""
+            create table "$folder"(
+              id text,
+              name TEXT,
+              author TEXT,
+              type int,
+              tags TEXT,
+              cover_path TEXT,
+              time TEXT,
+              display_order int,
+              translated_tags TEXT,
+              primary key (id, type)
+            );
+          """);
+          existingFolders.add(folder);
+          foldersCreated++;
+
+          final seenNewKeys = <(String, int)>{};
+          var orderIdx = 0;
+          for (final comic in remoteFolder.comics) {
+            final typeVal = comic.resolveTypeValue();
+            if (!seenNewKeys.add((comic.id, typeVal))) {
+              continue;
+            }
+            if (typeVal == ComicType.local.value) {
+              localTypeComics++;
+            }
+            final translatedTags = _translateTags(comic.tags);
+            _db.execute("""
+              insert or ignore into "$folder"
+                (id, name, author, type, tags, cover_path, time, translated_tags, display_order)
+              values (?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """, [
+              comic.id,
+              comic.name,
+              comic.author,
+              typeVal,
+              comic.tags.join(","),
+              comic.coverPath,
+              comic.time,
+              translatedTags,
+              orderIdx++,
+            ]);
+            comicsAdded++;
+          }
+        } else if (overwriteFolders) {
+          final prevCount = _db.select("""
+            select count(*) as c from "$folder";
+          """).first["c"] as int;
+          _db.execute("""
+            delete from "$folder";
+          """);
+          comicsRemoved += prevCount;
+          foldersUpdated++;
+
+          final seenOverwriteKeys = <(String, int)>{};
+          var orderIdx = 0;
+          for (final comic in remoteFolder.comics) {
+            final typeVal = comic.resolveTypeValue();
+            if (!seenOverwriteKeys.add((comic.id, typeVal))) {
+              continue;
+            }
+            if (typeVal == ComicType.local.value) {
+              localTypeComics++;
+            }
+            final translatedTags = _translateTags(comic.tags);
+            _db.execute("""
+              insert or replace into "$folder"
+                (id, name, author, type, tags, cover_path, time, translated_tags, display_order)
+              values (?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """, [
+              comic.id,
+              comic.name,
+              comic.author,
+              typeVal,
+              comic.tags.join(","),
+              comic.coverPath,
+              comic.time,
+              translatedTags,
+              orderIdx++,
+            ]);
+            comicsAdded++;
+          }
+        } else {
+          // Merge into existing folder
+          final existingRows = _db.select("""
+            select id, name, author, type, tags, cover_path, time, display_order
+            from "$folder";
+          """);
+          final existingMap = <(String, int), Row>{};
+          int minOrder = 0;
+          int maxOrder = 0;
+          bool hasOrder = false;
+          for (final row in existingRows) {
+            final key = (row["id"] as String, row["type"] as int);
+            existingMap[key] = row;
+            final order = row["display_order"] as int? ?? 0;
+            if (!hasOrder) {
+              minOrder = order;
+              maxOrder = order;
+              hasOrder = true;
+            } else {
+              if (order < minOrder) minOrder = order;
+              if (order > maxOrder) maxOrder = order;
+            }
+          }
+
+          bool folderChanged = false;
+          final comicsToInsert = <FavoritesSyncComic>[];
+          final seenRemoteKeys = <(String, int)>{};
+
+          for (final comic in remoteFolder.comics) {
+            final typeVal = comic.resolveTypeValue();
+            final key = (comic.id, typeVal);
+            if (!seenRemoteKeys.add(key)) {
+              continue;
+            }
+            if (typeVal == ComicType.local.value) {
+              localTypeComics++;
+            }
+            final existing = existingMap[key];
+            if (existing == null) {
+              comicsToInsert.add(comic);
+            } else {
+              final existingTime = existing["time"] as String? ?? "";
+              final existingName = existing["name"] as String? ?? "";
+              final existingAuthor = existing["author"] as String? ?? "";
+              final existingTags = existing["tags"] as String? ?? "";
+              final existingCover = existing["cover_path"] as String? ?? "";
+              final remoteTagsStr = comic.tags.join(",");
+              final metadataDiffers = existingName != comic.name ||
+                  existingAuthor != comic.author ||
+                  existingTags != remoteTagsStr ||
+                  existingCover != comic.coverPath;
+
+              if (updateExistingMetadata &&
+                  metadataDiffers &&
+                  comic.time.compareTo(existingTime) > 0) {
+                final translatedTags = _translateTags(comic.tags);
+                _db.execute("""
+                  update "$folder"
+                  set name = ?, author = ?, tags = ?, cover_path = ?, time = ?, translated_tags = ?
+                  where id == ? and type == ?;
+                """, [
+                  comic.name,
+                  comic.author,
+                  remoteTagsStr,
+                  comic.coverPath,
+                  comic.time,
+                  translatedTags,
+                  comic.id,
+                  typeVal,
+                ]);
+                comicsUpdated++;
+                folderChanged = true;
+              } else {
+                comicsUnchanged++;
+              }
+            }
+          }
+
+          if (comicsToInsert.isNotEmpty) {
+            folderChanged = true;
+            if (addToStart) {
+              var nextOrder = hasOrder ? minOrder - comicsToInsert.length : 0;
+              for (final comic in comicsToInsert) {
+                final typeVal = comic.resolveTypeValue();
+                final translatedTags = _translateTags(comic.tags);
+                _db.execute("""
+                  insert or ignore into "$folder"
+                    (id, name, author, type, tags, cover_path, time, translated_tags, display_order)
+                  values (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """, [
+                  comic.id,
+                  comic.name,
+                  comic.author,
+                  typeVal,
+                  comic.tags.join(","),
+                  comic.coverPath,
+                  comic.time,
+                  translatedTags,
+                  nextOrder++,
+                ]);
+                comicsAdded++;
+              }
+            } else {
+              var nextOrder = hasOrder ? maxOrder + 1 : 0;
+              for (final comic in comicsToInsert) {
+                final typeVal = comic.resolveTypeValue();
+                final translatedTags = _translateTags(comic.tags);
+                _db.execute("""
+                  insert or ignore into "$folder"
+                    (id, name, author, type, tags, cover_path, time, translated_tags, display_order)
+                  values (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """, [
+                  comic.id,
+                  comic.name,
+                  comic.author,
+                  typeVal,
+                  comic.tags.join(","),
+                  comic.coverPath,
+                  comic.time,
+                  translatedTags,
+                  nextOrder++,
+                ]);
+                comicsAdded++;
+              }
+            }
+          }
+
+          if (folderChanged) {
+            foldersUpdated++;
+          }
+        }
+
+        // Sync linked network folder metadata if present
+        if (remoteFolder.linkedSourceKey != null &&
+            remoteFolder.linkedSourceKey!.isNotEmpty) {
+          final existingLink = findLinked(folder);
+          if (overwriteFolders || existingLink.$1 == null) {
+            _db.execute("""
+              insert or replace into folder_sync (folder_name, source_key, source_folder)
+              values (?, ?, ?);
+            """, [
+              folder,
+              remoteFolder.linkedSourceKey,
+              remoteFolder.linkedSourceFolder ?? "",
+            ]);
+          }
+        }
+      }
+
+      // Merge folder_order preserving local order and appending new remote folders
+      final currentOrdered = _getFolderNamesWithDB();
+      final mergedOrder = <String>[];
+      if (overwriteFolders &&
+          folderFilter == null &&
+          remote.folderOrder.isNotEmpty) {
+        for (final name in remote.folderOrder) {
+          if (currentOrdered.contains(name) && !mergedOrder.contains(name)) {
+            mergedOrder.add(name);
+          }
+        }
+        for (final name in currentOrdered) {
+          if (!mergedOrder.contains(name)) {
+            mergedOrder.add(name);
+          }
+        }
+      } else {
+        for (final name in existingFoldersBefore) {
+          if (currentOrdered.contains(name) && !mergedOrder.contains(name)) {
+            mergedOrder.add(name);
+          }
+        }
+        for (final name in remote.folderOrder) {
+          if (currentOrdered.contains(name) && !mergedOrder.contains(name)) {
+            mergedOrder.add(name);
+          }
+        }
+        for (final name in currentOrdered) {
+          if (!mergedOrder.contains(name)) {
+            mergedOrder.add(name);
+          }
+        }
+      }
+
+      for (var i = 0; i < mergedOrder.length; i++) {
+        _db.execute("""
+          insert or replace into folder_order (folder_name, order_value)
+          values (?, ?);
+        """, [mergedOrder[i], i]);
+      }
+
+      _db.execute("COMMIT");
+    } catch (e, s) {
+      Log.error("Wireless Sync", "Failed to apply sync snapshot: $e", s);
+      _db.execute("ROLLBACK");
+      rethrow;
+    }
+
+    _rebuildCachesSync();
+    notifyListeners();
+
+    return FavoritesSyncMergeResult(
+      foldersCreated: foldersCreated,
+      foldersUpdated: foldersUpdated,
+      comicsAdded: comicsAdded,
+      comicsUpdated: comicsUpdated,
+      comicsRemoved: comicsRemoved,
+      comicsUnchanged: comicsUnchanged,
+      localTypeComics: localTypeComics,
+    );
   }
 
   void close() {

@@ -53,6 +53,8 @@
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
   <string>Ensure that the operation is being performed by the user themselves.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Used to discover and wirelessly sync local favorite comics with other Venera devices on the same Wi-Fi network.</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.books</string>
 </dict>

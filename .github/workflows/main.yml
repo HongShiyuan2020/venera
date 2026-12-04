@@ -198,16 +198,26 @@ jobs:
     runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: 'stable'
-          flutter-version-file: pubspec.yaml
-      - run: |
+      - name: Install system dependencies
+        run: |
           sudo apt-get update -y
-          sudo apt-get install -y ninja-build libgtk-3-dev webkit2gtk-4.1
-          dart pub global activate -s git https://github.com/venera-app/flutter_to_debian.git
+          sudo apt-get install -y curl git unzip xz-utils zip libglu1-mesa clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev webkit2gtk-4.1
+      - name: Install Flutter SDK (Linux ARM64)
+        run: |
+          FLUTTER_VERSION=$(grep "flutter:" pubspec.yaml | awk '{print $2}' | tr -d ' ')
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$HOME/flutter"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          "$HOME/flutter/bin/flutter" --version
+      - name: Install flutter_to_debian
+        run: dart pub global activate -s git https://github.com/venera-app/flutter_to_debian.git
       - name: Check rust-toolchain.toml
-        run: rustup show
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup show
       - run: flutter pub get
       - name: Patch font
         run: dart run patch/font.dart

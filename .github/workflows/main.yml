@@ -1,105 +1,129 @@
 name: Build ALL
-run-name: Build ALL
+run-name: Build ALL (${{ github.ref_name }})
 on:
   workflow_dispatch: {}
+  push:
+    tags:
+      - 'v*'
   release:
     types: [published]
+
+permissions:
+  contents: write
 
 jobs:
   Build_MacOS:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           channel: "stable"
           flutter-version-file: pubspec.yaml
-          architecture: x64
-      - run: sudo xcode-select --switch /Applications/Xcode_16.4.app
+      - name: Select Xcode
+        run: |
+          if [ -d "/Applications/Xcode_16.4.app" ]; then
+            sudo xcode-select --switch /Applications/Xcode_16.4.app
+          fi
+          xcode-select -p
+          xcodebuild -version
       - run: flutter pub get
-        # Step 1: Decode and install the certificate
-      - name: Decode and install certificate
+      - name: Decode and install certificate (if configured)
         env:
           CERTIFICATE: ${{ secrets.CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD }}
         run: |
-          echo "$CERTIFICATE" | base64 --decode > signing_certificate.p12
-          security import signing_certificate.p12 -k ~/Library/Keychains/login.keychain -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-
+          if [ -n "$CERTIFICATE" ] && [ -n "$CERTIFICATE_PASSWORD" ]; then
+            echo "$CERTIFICATE" | base64 --decode > signing_certificate.p12
+            security import signing_certificate.p12 -k ~/Library/Keychains/login.keychain -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            echo "Imported macOS signing certificate from GitHub Secrets."
+          else
+            echo "CERTIFICATE / CERTIFICATE_PASSWORD not set; building with ad-hoc signing."
+          fi
       - name: Check rust-toolchain.toml
         run: rustup show
-
-      # Step 2: Build the Flutter macOS app
       - name: Build Flutter macOS App
         run: flutter build macos --release
-
-      # Step 3: Create the DMG file
       - name: Create DMG
         run: |
-          mkdir -p dist
           mkdir -p dist/dmg_contents
           cp -R build/macos/Build/Products/Release/venera.app dist/dmg_contents/
           ln -s /Applications dist/dmg_contents/Applications
           hdiutil create -volname "venera" -srcfolder dist/dmg_contents -ov -format UDZO "dist/venera.dmg"
-
       - name: Add version to filename
         run: |
-          APP_VERSION=$(grep "version:" pubspec.yaml | cut -d':' -f2 | tr -d ' ')
+          APP_VERSION=$(grep "^version:" pubspec.yaml | cut -d':' -f2 | tr -d ' ' | cut -d'+' -f1)
           mkdir -p result
-          mv dist/venera.dmg result/venera-$APP_VERSION.dmg
-
-      # Step 4: Attach and upload artifacts (optional)
+          mv dist/venera.dmg "result/venera-$APP_VERSION-macos.dmg"
       - name: Upload DMG
         uses: actions/upload-artifact@v4
         with:
           name: macos_build
           path: result/
+          if-no-files-found: error
+
   Build_IOS:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           channel: "stable"
           flutter-version-file: pubspec.yaml
-          architecture: x64
-      - run: sudo xcode-select --switch /Applications/Xcode_16.4.app
+      - name: Select Xcode
+        run: |
+          if [ -d "/Applications/Xcode_16.4.app" ]; then
+            sudo xcode-select --switch /Applications/Xcode_16.4.app
+          fi
+          xcode-select -p
+          xcodebuild -version
+      - name: Check rust-toolchain.toml
+        run: rustup show
       - run: flutter pub get
-      - run: flutter build ios --release --no-codesign
-      - run: |
-          mkdir -p /Users/runner/work/venera/venera/build/ios/iphoneos/Payload
-          mv /Users/runner/work/venera/venera/build/ios/iphoneos/Runner.app /Users/runner/work/venera/venera/build/ios/iphoneos/Payload
-          cd /Users/runner/work/venera/venera/build/ios/iphoneos/
-          zip -r venera-ios.ipa Payload
+      - name: Build Flutter iOS App (unsigned)
+        run: flutter build ios --release --no-codesign
+      - name: Package IPA
+        run: |
+          mkdir -p build/ios/iphoneos/Payload
+          mv build/ios/iphoneos/Runner.app build/ios/iphoneos/Payload/
+          (cd build/ios/iphoneos && zip -r venera-ios.ipa Payload)
       - name: Add version to filename
         run: |
-          APP_VERSION=$(grep "version:" pubspec.yaml | cut -d':' -f2 | tr -d ' ')
+          APP_VERSION=$(grep "^version:" pubspec.yaml | cut -d':' -f2 | tr -d ' ' | cut -d'+' -f1)
           mkdir -p result
-          mv build/ios/iphoneos/venera-ios.ipa result/venera-ios-$APP_VERSION.ipa
-      - uses: actions/upload-artifact@v4
+          mv build/ios/iphoneos/venera-ios.ipa "result/venera-$APP_VERSION-ios.ipa"
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
         with:
           name: ios_build
           path: result/
+          if-no-files-found: error
+
   Build_Android:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
       - run: rm -rf /opt/hostedtoolcache
       - uses: subosito/flutter-action@v2
         with:
           channel: "stable"
           flutter-version-file: pubspec.yaml
           architecture: x64
-      - name: Decode and install certificate
+      - name: Decode and install certificate (if configured)
         env:
           STORE_FILE: ${{ secrets.ANDROID_KEYSTORE }}
           PROPERTY_FILE: ${{ secrets.ANDROID_KEY_PROPERTIES }}
         run: |
+          if [ -n "$STORE_FILE" ] && [ -n "$PROPERTY_FILE" ]; then
             echo "$STORE_FILE" | base64 --decode > android/keystore.jks
-            echo "$PROPERTY_FILE" > android/key.properties
+            printf '%s\n' "$PROPERTY_FILE" > android/key.properties
+            echo "Using release keystore from GitHub Secrets."
+          else
+            echo "ANDROID_KEYSTORE / ANDROID_KEY_PROPERTIES not set; falling back to debug signing."
+          fi
       - uses: actions/setup-java@v4
         with:
-          distribution: 'oracle'
+          distribution: 'temurin'
           java-version: '17'
       - name: Check rust-toolchain.toml
         run: rustup show
@@ -108,23 +132,25 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: apks
-          path: build/app/outputs/apk/release
+          path: build/app/outputs/apk/release/*.apk
+          if-no-files-found: error
+
   Build_Windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v3
-      - name: install dependencies
-        run: | 
-          choco install yq -y
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
           pip install httpx
-      - name: Install Inno Setup
-        run: choco install innosetup --no-progress
+          choco install innosetup --no-progress -y
       - uses: subosito/flutter-action@v2
         with:
           channel: "stable"
           flutter-version-file: pubspec.yaml
           architecture: x64
-      - name: build
+      - name: Check rust-toolchain.toml
+        run: rustup show
+      - name: Build Windows zip & installer
         run: |
           flutter pub get
           python windows/build.py
@@ -132,6 +158,8 @@ jobs:
         with:
           name: windows_build
           path: build/windows/Venera-*
+          if-no-files-found: error
+
   Build_Linux:
     runs-on: ubuntu-22.04
     steps:
@@ -145,6 +173,9 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y ninja-build libgtk-3-dev webkit2gtk-4.1
           dart pub global activate -s git https://github.com/venera-app/flutter_to_debian.git
+      - name: Check rust-toolchain.toml
+        run: rustup show
+      - run: flutter pub get
       - run: python3 debian/build.py x64
       - run: dart run flutter_to_arch
       - run: |
@@ -156,36 +187,43 @@ jobs:
         with:
           name: deb_build
           path: build/linux/x64/release/debian
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: arch_build
           path: build/linux/arch/
+          if-no-files-found: error
+
   Build_Linux_ARM64:
     runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
-          channel: 'master'
+          channel: 'stable'
           flutter-version-file: pubspec.yaml
       - run: |
-          flutter pub get
           sudo apt-get update -y
           sudo apt-get install -y ninja-build libgtk-3-dev webkit2gtk-4.1
           dart pub global activate -s git https://github.com/venera-app/flutter_to_debian.git
-      - name: "Patch font"
-        run: |
-          dart run patch/font.dart
+      - name: Check rust-toolchain.toml
+        run: rustup show
+      - run: flutter pub get
+      - name: Patch font
+        run: dart run patch/font.dart
       - run: python3 debian/build.py arm64
       - uses: actions/upload-artifact@v4
         with:
           name: deb_arm64_build
-          path: build/linux/x64/release/debian # This is a bug related to flutter_to_debian, but it's not a big deal.
+          path: build/linux/*/release/debian/*.deb
+          if-no-files-found: error
 
   Release:
     runs-on: ubuntu-22.04
     needs: [Build_MacOS, Build_IOS, Build_Android, Build_Windows, Build_Linux, Build_Linux_ARM64]
-    if: github.event_name == 'release'  # 仅在 push 事件时执行
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release'
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -215,9 +253,14 @@ jobs:
         with:
           name: deb_arm64_build
           path: outputs
+      - name: List release assets
+        run: ls -lh outputs/
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
+          name: Venera ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
           files: |
             outputs/*.ipa
             outputs/*.dmg
@@ -228,4 +271,4 @@ jobs:
             outputs/*.zst
             outputs/*.AppImage
         env:
-          GITHUB_TOKEN: ${{ secrets.ACTION_GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.ACTION_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}

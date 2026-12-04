@@ -204,7 +204,8 @@ jobs:
           sudo apt-get install -y curl git unzip xz-utils zip libglu1-mesa clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev webkit2gtk-4.1
       - name: Install Flutter SDK (Linux ARM64)
         run: |
-          FLUTTER_VERSION=$(grep "flutter:" pubspec.yaml | awk '{print $2}' | tr -d ' ')
+          FLUTTER_VERSION=$(awk '/^  flutter: [0-9]/{print $2; exit}' pubspec.yaml)
+          echo "Installing Flutter $FLUTTER_VERSION for Linux ARM64..."
           git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$HOME/flutter"
           echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
           "$HOME/flutter/bin/flutter" --version

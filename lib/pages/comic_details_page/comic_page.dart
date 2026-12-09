@@ -1391,6 +1391,7 @@ class _SelectDownloadChapterState extends State<_SelectDownloadChapter> {
             _einkItemsPerPage,
           );
           return ListView.builder(
+            primary: false,
             physics: const NeverScrollableScrollPhysics(),
             padding: EdgeInsets.zero,
             itemCount: end - start,

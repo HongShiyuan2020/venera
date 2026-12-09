@@ -389,6 +389,14 @@ class _MixedExplorePageState
     extends MultiPageLoadingState<_MixedExplorePage, Object> {
   int _einkPage = 0;
   int _einkItemsPerPage = 1;
+  final ScrollController _einkScrollController =
+      ScrollController(keepScrollOffset: false);
+
+  @override
+  void dispose() {
+    _einkScrollController.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -508,6 +516,9 @@ class _MixedExplorePageState
                   return Center(child: Text("Empty".tl, style: ts.s16));
                 }
                 return CustomScrollView(
+                  key: PageStorageKey('eink_explore_scroll_$_einkPage'),
+                  controller: _einkScrollController,
+                  primary: false,
                   physics: const NeverScrollableScrollPhysics(),
                   slivers: [
                     SliverGridComics(comics: current.comics),
@@ -657,6 +668,9 @@ class _MultiPartExplorePageState extends State<_MultiPartExplorePage> {
 
   int _einkItemsPerPage = 1;
 
+  final ScrollController _einkScrollController =
+      ScrollController(keepScrollOffset: false);
+
   Map<String, dynamic> get state => {
         "loading": loading,
         "message": message,
@@ -665,11 +679,17 @@ class _MultiPartExplorePageState extends State<_MultiPartExplorePage> {
       };
 
   void restoreState(dynamic state) {
-    if (state == null) return;
+    if (state is! Map) return;
     loading = state["loading"];
     message = state["message"];
     parts = state["parts"];
     _einkPage = (state["einkPage"] as int?) ?? 0;
+  }
+
+  @override
+  void dispose() {
+    _einkScrollController.dispose();
+    super.dispose();
   }
 
   void storeState() {
@@ -821,6 +841,9 @@ class _MultiPartExplorePageState extends State<_MultiPartExplorePage> {
                   return Center(child: Text("Empty".tl, style: ts.s16));
                 }
                 return CustomScrollView(
+                  key: PageStorageKey('eink_explore_scroll_$_einkPage'),
+                  controller: _einkScrollController,
+                  primary: false,
                   physics: const NeverScrollableScrollPhysics(),
                   slivers: [
                     SliverGridComics(comics: current.comics),

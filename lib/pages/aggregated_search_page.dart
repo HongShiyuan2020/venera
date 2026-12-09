@@ -132,6 +132,7 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
                   final pageSources = sources.sublist(start, end);
                   return ListView(
                     key: ValueKey("$_keyword-$_einkPage"),
+                    primary: false,
                     physics: const NeverScrollableScrollPhysics(),
                     padding: EdgeInsets.zero,
                     children: [

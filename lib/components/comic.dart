@@ -13,6 +13,9 @@ ImageProvider? _findImageProvider(Comic comic) {
     }
     image = FileImage(localComic.coverFile);
   } else {
+    if (comic.cover.isEmpty) {
+      return null;
+    }
     image = CachedImageProvider(
       comic.cover,
       sourceKey: comic.sourceKey,
@@ -1001,6 +1004,9 @@ class ComicListState extends State<ComicList> {
 
   int _einkItemsPerPage = 1;
 
+  final ScrollController _einkScrollController =
+      ScrollController(keepScrollOffset: false);
+
   String? _error;
 
   final Map<int, bool> _loading = {};
@@ -1019,8 +1025,8 @@ class ComicListState extends State<ComicList> {
         'nextUrl': _nextUrl,
       };
 
-  void restoreState(Map<String, dynamic>? state) {
-    if (state == null || !enablePageStorage) {
+  void restoreState(dynamic state) {
+    if (state is! Map<String, dynamic> || !enablePageStorage) {
       return;
     }
     _maxPage = state['maxPage'];
@@ -1032,6 +1038,12 @@ class ComicListState extends State<ComicList> {
     _loading.clear();
     _loading.addAll(state['loading']);
     _nextUrl = state['nextUrl'];
+  }
+
+  @override
+  void dispose() {
+    _einkScrollController.dispose();
+    super.dispose();
   }
 
   void storeState() {
@@ -1371,6 +1383,9 @@ class ComicListState extends State<ComicList> {
           );
           final slice = visibleComics.sublist(start, end);
           return CustomScrollView(
+            key: PageStorageKey('eink_scroll_${_page}_$_subPage'),
+            controller: _einkScrollController,
+            primary: false,
             physics: const NeverScrollableScrollPhysics(),
             slivers: [
               SliverGridComics(

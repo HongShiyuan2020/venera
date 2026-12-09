@@ -617,6 +617,7 @@ class _EInkComicChaptersPanelState extends State<_EInkComicChaptersPanel> {
                     vertical: 4,
                   ),
                   child: GridView.builder(
+                    primary: false,
                     physics: const NeverScrollableScrollPhysics(),
                     padding: EdgeInsets.zero,
                     itemCount: end - start,

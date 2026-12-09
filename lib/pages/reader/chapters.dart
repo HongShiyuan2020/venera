@@ -178,6 +178,7 @@ class _ChaptersViewState extends State<_ChaptersView> {
                     _einkItemsPerPage,
                   );
                   return ListView.builder(
+                    primary: false,
                     physics: const NeverScrollableScrollPhysics(),
                     padding: EdgeInsets.zero,
                     itemCount: end - start,
@@ -452,6 +453,7 @@ class _GroupedChaptersViewState extends State<_GroupedChaptersView>
                   _einkItemsPerPage,
                 );
                 return ListView.builder(
+                  primary: false,
                   physics: const NeverScrollableScrollPhysics(),
                   padding: EdgeInsets.zero,
                   itemCount: end - start,

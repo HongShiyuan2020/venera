@@ -199,6 +199,8 @@ class _EInkPagedGridComicsState extends State<EInkPagedGridComics> {
   int _page = 0;
   int _itemsPerPage = 1;
   List<Comic> _visibleComics = const [];
+  final ScrollController _scrollController =
+      ScrollController(keepScrollOffset: false);
 
   void _refreshVisibleComics() {
     _visibleComics = widget.comics.where((c) => isBlocked(c) == null).toList();
@@ -227,6 +229,7 @@ class _EInkPagedGridComicsState extends State<EInkPagedGridComics> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
     appdata.settings.removeListener(_onSettingsOrHistoryChanged);
     super.dispose();
   }
@@ -315,6 +318,8 @@ class _EInkPagedGridComicsState extends State<EInkPagedGridComics> {
                 );
                 final slice = _visibleComics.sublist(start, end);
                 return CustomScrollView(
+                  controller: _scrollController,
+                  primary: false,
                   physics: const NeverScrollableScrollPhysics(),
                   slivers: [
                     SliverGridComics(
@@ -377,7 +382,8 @@ class EInkPagedScrollView extends StatefulWidget {
 }
 
 class _EInkPagedScrollViewState extends State<EInkPagedScrollView> {
-  final ScrollController _controller = ScrollController();
+  final ScrollController _controller =
+      ScrollController(keepScrollOffset: false);
   double _pixels = 0;
   double _maxExtent = 0;
   double _viewport = 1;
@@ -460,6 +466,7 @@ class _EInkPagedScrollViewState extends State<EInkPagedScrollView> {
               },
               child: SingleChildScrollView(
                 controller: _controller,
+                primary: false,
                 physics: const NeverScrollableScrollPhysics(),
                 child: widget.child,
               ),

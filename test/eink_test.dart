@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:venera/components/components.dart';
 import 'package:venera/foundation/appdata.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
+import 'package:venera/foundation/res.dart';
 import 'package:venera/utils/eink.dart';
+import 'package:venera/utils/translations.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -165,5 +169,63 @@ void main() {
       expect(theme.colorScheme.surface, const Color(0xFF000000));
       expect(theme.colorScheme.onSurface, const Color(0xFFFFFFFF));
     });
+  });
+
+  group('EInk PageStorage regression', () {
+    setUp(() {
+      AppTranslation.translations = {'zh_CN': {}, 'zh_TW': {}, 'en_US': {}};
+    });
+
+    tearDown(() {
+      appdata.settings['enableEInkMode'] = false;
+    });
+
+    testWidgets(
+      'ComicList in E-Ink mode does not collide with PageStorage Map state',
+      (tester) async {
+        appdata.settings['enableEInkMode'] = true;
+        appdata.settings['showFavoriteStatusOnTile'] = false;
+        appdata.settings['showHistoryStatusOnTile'] = false;
+        final bucket = PageStorageBucket();
+        final comics = List.generate(
+          12,
+          (i) => Comic(
+            'Comic $i',
+            '',
+            'c$i',
+            null,
+            null,
+            '',
+            'test_source',
+            null,
+            null,
+          ),
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: PageStorage(
+              bucket: bucket,
+              child: Scaffold(
+                body: ComicList(
+                  key: const PageStorageKey('network_favorites'),
+                  enablePageStorage: true,
+                  loadPage: (page) async => Res(comics, subData: 3),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.textContaining('1 / 3'), findsOneWidget);
+        expect(find.text('Comic 0'), findsOneWidget);
+
+        await tester.tap(find.text('Next Page'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

@@ -2,6 +2,7 @@ import "package:flutter/material.dart";
 import "package:venera/components/components.dart";
 import "package:venera/foundation/app.dart";
 import "package:venera/foundation/comic_source/comic_source.dart";
+import "package:venera/utils/eink.dart";
 import "package:venera/utils/translations.dart";
 
 class RankingPage extends StatefulWidget {
@@ -38,15 +39,17 @@ class _RankingPageState extends State<RankingPage> {
 
   @override
   Widget build(BuildContext context) {
+    final isEInk = EInk.enabled;
     var topPadding = context.padding.top + 56;
     return Scaffold(
-      extendBodyBehindAppBar: true,
+      extendBodyBehindAppBar: !isEInk,
       appBar: Appbar(
         title: Text("Ranking".tl),
       ),
       body: ComicList(
         key: Key(optionValue),
-        errorLeading: SizedBox(height: topPadding),
+        errorLeading: isEInk ? const SizedBox() : SizedBox(height: topPadding),
+        einkHeader: _buildOptionsBox(),
         leadingSliver:
             buildOptions().sliverPadding(EdgeInsets.only(top: topPadding)),
         loadPage: data.rankingData!.load == null
@@ -72,22 +75,27 @@ class _RankingPageState extends State<RankingPage> {
     );
   }
 
-  Widget buildOptions() {
-    List<Widget> children = [];
-    children.add(Wrap(
-      spacing: 8,
-      runSpacing: 8,
+  Widget _buildOptionsBox() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (var option in options.entries)
-          buildOptionItem(option.value.tl, option.key, context)
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (var option in options.entries)
+              buildOptionItem(option.value.tl, option.key, context)
+          ],
+        ).paddingTop(8),
+        const Divider(),
       ],
-    ));
+    ).paddingLeft(8).paddingRight(8);
+  }
+
+  Widget buildOptions() {
     return SliverToBoxAdapter(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [...children, const Divider()],
-      ).paddingLeft(8).paddingRight(8),
+      child: _buildOptionsBox(),
     );
   }
 }

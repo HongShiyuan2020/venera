@@ -2,6 +2,7 @@ import "package:flutter/material.dart";
 import "package:venera/components/components.dart";
 import "package:venera/foundation/app.dart";
 import "package:venera/foundation/comic_source/comic_source.dart";
+import "package:venera/utils/eink.dart";
 import "package:venera/utils/translations.dart";
 
 class CategoryComicsPage extends StatefulWidget {
@@ -107,6 +108,7 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final isEInk = EInk.enabled;
     var topPadding = context.padding.top + 56.0;
 
     Widget body;
@@ -126,7 +128,10 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
     } else {
       body = ComicList(
         key: Key(widget.category + optionsValue.toString()),
-        errorLeading: buildOptions().paddingTop(topPadding),
+        errorLeading: isEInk
+            ? buildOptions().paddingTop(8)
+            : buildOptions().paddingTop(topPadding),
+        einkHeader: buildOptions().paddingTop(8),
         leadingSliver: buildOptions().paddingTop(topPadding).toSliver(),
         loadPage: (i) =>
             data.load(widget.category, widget.param, optionsValue, i),
@@ -134,7 +139,7 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
     }
 
     return Scaffold(
-      extendBodyBehindAppBar: true,
+      extendBodyBehindAppBar: !isEInk,
       appBar: Appbar(title: Text(widget.category)),
       body: body,
     );

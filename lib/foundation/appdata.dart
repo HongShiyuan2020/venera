@@ -92,6 +92,11 @@ class Appdata with Init {
     "webdav",
     "disableSyncFields",
     "deviceId",
+    "enableEInkMode",
+    "eInkHighContrastTheme",
+    "reverseEInkPhysicalKeys",
+    "eInkPrevKeyCode",
+    "eInkNextKeyCode",
   ];
 
   /// Sync data from another device
@@ -237,6 +242,11 @@ class Settings with ChangeNotifier {
     'showChapterComments': true, // show chapter comments in reader
     'showChapterCommentsAtEnd':
         false, // show chapter comments at end of chapter
+    'enableEInkMode': false,
+    'eInkHighContrastTheme': true,
+    'reverseEInkPhysicalKeys': false,
+    'eInkPrevKeyCode': 0, // 0 = default (VOLUME_UP / PAGE_UP)
+    'eInkNextKeyCode': 0, // 0 = default (VOLUME_DOWN / PAGE_DOWN)
   };
 
   operator [](String key) {

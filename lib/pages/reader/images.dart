@@ -600,6 +600,11 @@ class _GalleryModeState extends State<_GalleryMode>
   }
 
   @override
+  bool handlePhysicalPageTurn(bool forward) {
+    return false;
+  }
+
+  @override
   bool handleOnTap(Offset location) {
     return false;
   }
@@ -1177,6 +1182,32 @@ class _ContinuousModeState extends State<_ContinuousMode>
         duration: const Duration(milliseconds: 200),
         curve: Curves.ease,
       );
+    }
+  }
+
+  @override
+  bool handlePhysicalPageTurn(bool forward) {
+    if (!EInk.enabled || _scrollController == null || !scrollController.hasClients) {
+      return false;
+    }
+    final pos = scrollController.position;
+    final step = math.max(100.0, pos.viewportDimension * 0.85);
+    if (forward) {
+      if (pos.pixels < pos.maxScrollExtent - 4) {
+        scrollController.jumpTo(
+          (pos.pixels + step).clamp(pos.minScrollExtent, pos.maxScrollExtent),
+        );
+        return true;
+      }
+      return false;
+    } else {
+      if (pos.pixels > pos.minScrollExtent + 4) {
+        scrollController.jumpTo(
+          (pos.pixels - step).clamp(pos.minScrollExtent, pos.maxScrollExtent),
+        );
+        return true;
+      }
+      return false;
     }
   }
 

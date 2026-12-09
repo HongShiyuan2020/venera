@@ -151,7 +151,29 @@ class _NormalFavoritePageState extends State<_NormalFavoritePage> {
           onTap: context.width < _kTwoPanelChangeWidth ? showFolders : null,
           child: Text(widget.data.title),
         ),
+        actions: [
+          Tooltip(
+            message: "Refresh".tl,
+            child: IconButton(
+              icon: const Icon(Icons.refresh),
+              onPressed: () {
+                NetworkCacheManager().clear();
+                comicListKey.currentState!.refresh();
+              },
+            ),
+          ),
+          MenuButton(entries: [
+            MenuEntry(
+              icon: Icons.sync,
+              text: "Convert to local".tl,
+              onClick: () {
+                importNetworkFolder(widget.data.key, 9999999, null, null);
+              },
+            )
+          ]),
+        ],
       ),
+      includeBottomPadding: false,
       loadPage: widget.data.loadComic == null
           ? null
           : (i) => widget.data.loadComic!(i),
@@ -567,6 +589,17 @@ class _FavoriteFolder extends StatelessWidget {
       ),
       errorLeading: Appbar(
         title: Text(title),
+        actions: [
+          MenuButton(entries: [
+            MenuEntry(
+              icon: Icons.sync,
+              text: "Convert to local".tl,
+              onClick: () {
+                importNetworkFolder(data.key, 9999999, title, folderID);
+              },
+            )
+          ]),
+        ],
       ),
       loadPage:
           data.loadComic == null ? null : (i) => data.loadComic!(i, folderID),

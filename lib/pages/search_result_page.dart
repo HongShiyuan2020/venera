@@ -149,6 +149,12 @@ class _SearchResultPageState extends State<SearchResultPage> {
       key: Key(text + options.toString() + sourceKey),
       errorLeading: AppSearchBar(
         controller: controller,
+        onChanged: onChanged,
+        action: buildAction(),
+      ),
+      einkHeader: AppSearchBar(
+        controller: controller,
+        onChanged: onChanged,
         action: buildAction(),
       ),
       leadingSliver: SliverSearchBar(

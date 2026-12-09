@@ -5,6 +5,7 @@ import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/pages/ranking_page.dart';
 import 'package:venera/pages/settings/settings_page.dart';
+import 'package:venera/utils/eink.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/translations.dart';
 
@@ -126,6 +127,8 @@ class _CategoriesPageState extends State<CategoriesPage>
           Expanded(
             child: TabBarView(
               controller: controller,
+              physics:
+                  EInk.enabled ? const NeverScrollableScrollPhysics() : null,
               children: categories.map((e) => _CategoryPage(e)).toList(),
             ),
           ),
@@ -199,11 +202,18 @@ class _CategoryPage extends StatelessWidget {
         children.add(buildTags(part.categories));
       }
     }
+    final column = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: children,
+    );
+    if (EInk.enabled) {
+      return EInkPagedScrollView(
+        includeBottomPadding: false,
+        child: column,
+      );
+    }
     return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: children,
-      ),
+      child: column,
     );
   }
 
@@ -259,7 +269,18 @@ class _CategoryPage extends StatelessWidget {
         builder: (context) {
           return Material(
             borderRadius: const BorderRadius.all(Radius.circular(8)),
-            color: context.colorScheme.primaryContainer.toOpacity(0.72),
+            color: EInk.enabled
+                ? context.colorScheme.surfaceContainerLow
+                : context.colorScheme.primaryContainer.toOpacity(0.72),
+            shape: EInk.enabled
+                ? RoundedRectangleBorder(
+                    borderRadius: const BorderRadius.all(Radius.circular(8)),
+                    side: BorderSide(
+                      color: context.colorScheme.outlineVariant,
+                      width: 1.0,
+                    ),
+                  )
+                : null,
             child: InkWell(
               borderRadius: const BorderRadius.all(Radius.circular(8)),
               onTap: onClick,

@@ -398,11 +398,14 @@ class _SideNaviWidget extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
+        duration: EInk.animationDuration(const Duration(milliseconds: 180)),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         height: 38,
         decoration: BoxDecoration(
           color: enabled ? colorScheme.primaryContainer : null,
+          border: EInk.enabled && enabled
+              ? Border.all(color: colorScheme.outline, width: 1.0)
+              : null,
           borderRadius: BorderRadius.circular(12),
         ),
         child: showTitle
@@ -433,7 +436,7 @@ class _PaneActionWidget extends StatelessWidget {
       onTap: entry.onTap,
       borderRadius: BorderRadius.circular(12),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
+        duration: EInk.animationDuration(const Duration(milliseconds: 180)),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         height: 38,
         child: showTitle
@@ -481,7 +484,9 @@ class _SingleBottomNaviWidgetState extends State<_SingleBottomNaviWidget>
   void didUpdateWidget(covariant _SingleBottomNaviWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.enabled != widget.enabled) {
-      if (widget.enabled) {
+      if (EInk.enabled) {
+        controller.value = widget.enabled ? 1 : 0;
+      } else if (widget.enabled) {
         controller.forward(from: 0);
       } else {
         controller.reverse(from: 1);
@@ -678,10 +683,12 @@ class _NaviMainViewState extends State<_NaviMainView> {
           child: MediaQuery.removePadding(
             context: context,
             removeTop: shouldShowAppBar,
-            child: AnimatedSwitcher(
-              duration: _fastAnimationDuration,
-              child: state.buildMainViewContent(),
-            ),
+            child: EInk.enabled
+                ? state.buildMainViewContent()
+                : AnimatedSwitcher(
+                    duration: _fastAnimationDuration,
+                    child: state.buildMainViewContent(),
+                  ),
           ),
         ),
         if (shouldShowAppBar)

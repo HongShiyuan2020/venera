@@ -326,6 +326,10 @@ class _AnimatedImageState extends State<AnimatedImage>
       result = const Center();
     }
 
+    if (EInk.enabled) {
+      return result;
+    }
+
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 200),
       reverseDuration: const Duration(milliseconds: 200),

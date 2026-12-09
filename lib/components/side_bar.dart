@@ -146,11 +146,19 @@ class SideBarRoute<T> extends PopupRoute<T> {
   }
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 300);
+  Duration get transitionDuration =>
+      EInk.enabled ? Duration.zero : const Duration(milliseconds: 300);
+
+  @override
+  Duration get reverseTransitionDuration =>
+      EInk.enabled ? Duration.zero : const Duration(milliseconds: 300);
 
   @override
   Widget buildTransitions(BuildContext context, Animation<double> animation,
       Animation<double> secondaryAnimation, Widget child) {
+    if (EInk.enabled) {
+      return child;
+    }
     var offset =
         Tween<Offset>(begin: const Offset(1, 0), end: const Offset(0, 0));
     return SlideTransition(

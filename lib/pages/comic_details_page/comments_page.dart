@@ -113,6 +113,51 @@ class _CommentsPageState extends State<CommentsPage> {
             return e.avatar != null;
           }) ||
           (widget.replyComment?.avatar != null);
+      if (EInk.enabled) {
+        return Column(
+          children: [
+            Expanded(
+              child: EInkPagedScrollView(
+                isRootRoute: true,
+                priority: 90,
+                includeBottomPadding: false,
+                child: Column(
+                  children: [
+                    if (widget.replyComment != null) ...[
+                      _CommentTile(
+                        comment: widget.replyComment!,
+                        source: widget.source,
+                        comic: widget.data,
+                        showAvatar: showAvatar,
+                        showActions: false,
+                      ),
+                      const Divider(),
+                    ],
+                    for (final c in _comments!) ...[
+                      _CommentTile(
+                        comment: c,
+                        source: widget.source,
+                        comic: widget.data,
+                        showAvatar: showAvatar,
+                      ),
+                      const Divider(),
+                    ],
+                    if (_page < (maxPage ?? _page + 1))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: OutlinedButton(
+                          onPressed: loadMore,
+                          child: Text("Load More".tl),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            buildBottom(context),
+          ],
+        );
+      }
       return Column(
         children: [
           Expanded(

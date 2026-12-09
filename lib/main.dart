@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/pages/auth_page.dart';
 import 'package:venera/pages/main_page.dart';
+import 'package:venera/utils/eink.dart';
 import 'package:venera/utils/io.dart';
 import 'package:window_manager/window_manager.dart';
 import 'components/components.dart';
@@ -162,7 +163,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         'sans-serif'
       ];
     }
-    return ThemeData(
+    final baseTheme = ThemeData(
       colorScheme: SeedColorScheme.fromSeeds(
         primaryKey: primary,
         secondaryKey: secondary,
@@ -173,6 +174,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       fontFamily: font,
       fontFamilyFallback: fallback,
     );
+    if (EInk.enabled) {
+      return EInkTheme.applyTo(baseTheme, brightness);
+    }
+    return baseTheme;
   }
 
   @override
@@ -202,6 +207,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         title: "venera",
         home: home,
         debugShowCheckedModeBanner: false,
+        scrollBehavior: EInk.enabled ? const EInkScrollBehavior() : null,
         theme: getTheme(primary, secondary, tertiary, Brightness.light),
         navigatorKey: App.rootNavigatorKey,
         darkTheme: getTheme(primary, secondary, tertiary, Brightness.dark),
@@ -265,6 +271,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             }
 
             widget = OverlayWidget(widget);
+            if (EInk.enabled) {
+              widget = HeroMode(enabled: false, child: widget);
+            }
             if (App.isDesktop) {
               widget = Shortcuts(
                 shortcuts: {

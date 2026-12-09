@@ -9,6 +9,7 @@ import 'package:venera/pages/comic_details_page/comic_page.dart';
 import 'package:venera/pages/downloading_page.dart';
 import 'package:venera/pages/favorites/favorites_page.dart';
 import 'package:venera/utils/cbz.dart';
+import 'package:venera/utils/eink.dart';
 import 'package:venera/utils/epub.dart';
 import 'package:venera/utils/io.dart';
 import 'package:venera/utils/pdf.dart';
@@ -228,7 +229,123 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     ];
 
     var body = Scaffold(
-      body: SmoothCustomScrollView(
+      body: EInk.enabled
+          ? EInkPagedGridComics(
+              header: !searchMode
+                  ? Appbar(
+                      leading: Tooltip(
+                        message: multiSelectMode ? "Cancel".tl : "Back".tl,
+                        child: IconButton(
+                          onPressed: () {
+                            if (multiSelectMode) {
+                              setState(() {
+                                multiSelectMode = false;
+                                selectedComics.clear();
+                              });
+                            } else {
+                              context.pop();
+                            }
+                          },
+                          icon: multiSelectMode
+                              ? const Icon(Icons.close)
+                              : const Icon(Icons.arrow_back),
+                        ),
+                      ),
+                      title: multiSelectMode
+                          ? Text(selectedComics.length.toString())
+                          : Text("Local".tl),
+                      actions: multiSelectMode ? selectActions : normalActions,
+                    )
+                  : Appbar(
+                      leading: Tooltip(
+                        message: "Cancel".tl,
+                        child: IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () {
+                            if (multiSelectMode) {
+                              setState(() {
+                                multiSelectMode = false;
+                                selectedComics.clear();
+                              });
+                            } else {
+                              setState(() {
+                                searchMode = false;
+                                keyword = "";
+                                update();
+                              });
+                            }
+                          },
+                        ),
+                      ),
+                      title: multiSelectMode
+                          ? Text(selectedComics.length.toString())
+                          : TextField(
+                              autofocus: true,
+                              decoration: InputDecoration(
+                                hintText: "Search".tl,
+                                border: InputBorder.none,
+                              ),
+                              onChanged: (v) {
+                                keyword = v;
+                                update();
+                              },
+                            ),
+                      actions: multiSelectMode ? selectActions : null,
+                    ),
+              comics: comics,
+              selections: selectedComics,
+              onLongPressed: (c, heroID) {
+                setState(() {
+                  multiSelectMode = true;
+                  selectedComics[c as LocalComic] = true;
+                });
+              },
+              onTap: (c, heroID) {
+                if (multiSelectMode) {
+                  setState(() {
+                    if (selectedComics.containsKey(c as LocalComic)) {
+                      selectedComics.remove(c);
+                    } else {
+                      selectedComics[c] = true;
+                    }
+                    if (selectedComics.isEmpty) {
+                      multiSelectMode = false;
+                    }
+                  });
+                } else {
+                  var comic = LocalManager()
+                      .find(c.id, ComicType.fromKey(c.sourceKey))!;
+                  comic.read();
+                }
+              },
+              menuBuilder: (c) {
+                return [
+                  MenuEntry(
+                    icon: Icons.folder_open,
+                    text: "Open Folder".tl,
+                    onClick: () {
+                      openComicFolder(c as LocalComic);
+                    },
+                  ),
+                  MenuEntry(
+                    icon: Icons.delete,
+                    text: "Delete".tl,
+                    onClick: () {
+                      deleteComics([c as LocalComic]).then((value) {
+                        if (value && multiSelectMode) {
+                          setState(() {
+                            multiSelectMode = false;
+                            selectedComics.clear();
+                          });
+                        }
+                      });
+                    },
+                  ),
+                  ...exportActions([c as LocalComic]),
+                ];
+              },
+            )
+          : SmoothCustomScrollView(
         slivers: [
           if (!searchMode)
             SliverAppbar(

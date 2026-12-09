@@ -222,13 +222,18 @@ class ComicTile extends StatelessWidget {
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.secondaryContainer,
           borderRadius: BorderRadius.circular(8),
-          boxShadow: [
-            BoxShadow(
-              color: context.colorScheme.outlineVariant,
-              blurRadius: 1,
-              offset: const Offset(0, 1),
-            ),
-          ],
+          border: EInk.enabled
+              ? Border.all(color: context.colorScheme.outlineVariant, width: 0.8)
+              : null,
+          boxShadow: EInk.enabled
+              ? null
+              : [
+                  BoxShadow(
+                    color: context.colorScheme.outlineVariant,
+                    blurRadius: 1,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
         ),
         clipBehavior: Clip.antiAlias,
         child: buildImage(context),
@@ -284,13 +289,21 @@ class ComicTile extends StatelessWidget {
           decoration: BoxDecoration(
             color: context.colorScheme.secondaryContainer,
             borderRadius: BorderRadius.circular(8),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.toOpacity(0.2),
-                blurRadius: 2,
-                offset: const Offset(0, 2),
-              ),
-            ],
+            border: EInk.enabled
+                ? Border.all(
+                    color: context.colorScheme.outlineVariant,
+                    width: 0.8,
+                  )
+                : null,
+            boxShadow: EInk.enabled
+                ? null
+                : [
+                    BoxShadow(
+                      color: Colors.black.toOpacity(0.2),
+                      blurRadius: 2,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
           ),
           clipBehavior: Clip.antiAlias,
           child: buildImage(context),
@@ -497,8 +510,8 @@ class ComicTile extends StatelessWidget {
                   appdata.saveData();
                   context.showMessage(message: 'Blocked'.tl);
                   comicTileContext
-                      .findAncestorStateOfType<_SliverGridComicsState>()!
-                      .update();
+                      .findAncestorStateOfType<_SliverGridComicsState>()
+                      ?.update();
                 },
                 child: Text('Block'.tl),
               ),
@@ -941,6 +954,8 @@ class ComicList extends StatefulWidget {
     this.leadingSliver,
     this.trailingSliver,
     this.errorLeading,
+    this.einkHeader,
+    this.includeBottomPadding = true,
     this.menuBuilder,
     this.controller,
     this.refreshHandlerCallback,
@@ -956,6 +971,10 @@ class ComicList extends StatefulWidget {
   final Widget? trailingSliver;
 
   final Widget? errorLeading;
+
+  final Widget? einkHeader;
+
+  final bool includeBottomPadding;
 
   final List<MenuEntry> Function(Comic)? menuBuilder;
 
@@ -976,6 +995,12 @@ class ComicListState extends State<ComicList> {
 
   int _page = 1;
 
+  int _subPage = 0;
+
+  bool _jumpToLastSubPage = false;
+
+  int _einkItemsPerPage = 1;
+
   String? _error;
 
   final Map<int, bool> _loading = {};
@@ -988,6 +1013,7 @@ class ComicListState extends State<ComicList> {
         'maxPage': _maxPage,
         'data': _data,
         'page': _page,
+        'subPage': _subPage,
         'error': _error,
         'loading': _loading,
         'nextUrl': _nextUrl,
@@ -1001,6 +1027,7 @@ class ComicListState extends State<ComicList> {
     _data.clear();
     _data.addAll(state['data']);
     _page = state['page'];
+    _subPage = (state['subPage'] as int?) ?? 0;
     _error = state['error'];
     _loading.clear();
     _loading.addAll(state['loading']);
@@ -1016,6 +1043,8 @@ class ComicListState extends State<ComicList> {
   void refresh() {
     _data.clear();
     _page = 1;
+    _subPage = 0;
+    _jumpToLastSubPage = false;
     _maxPage = null;
     _error = null;
     _nextUrl = null;
@@ -1207,8 +1236,199 @@ class ComicListState extends State<ComicList> {
 
   @override
   Widget build(BuildContext context) {
+    if (EInk.enabled) {
+      return buildEInkMode();
+    }
     var type = appdata.settings['comicListDisplayMode'];
     return type == 'paging' ? buildPagingMode() : buildContinuousMode();
+  }
+
+  List<Comic> _visibleComicsForPage(int page) {
+    final list = _data[page];
+    if (list == null) return const [];
+    return list.where((c) => isBlocked(c) == null).toList();
+  }
+
+  void _einkPrevPage() {
+    if (_data[_page] == null) {
+      if (_page > 1) {
+        setState(() {
+          _error = null;
+          _page--;
+          _subPage = 0;
+          _jumpToLastSubPage = true;
+        });
+        storeState();
+      }
+      return;
+    }
+    if (_subPage > 0) {
+      setState(() {
+        _subPage--;
+      });
+      storeState();
+    } else if (_page > 1) {
+      setState(() {
+        _error = null;
+        _page--;
+        _subPage = 0;
+        _jumpToLastSubPage = true;
+      });
+      storeState();
+    }
+  }
+
+  void _einkNextPage() {
+    if (_data[_page] == null) return;
+    final visible = _visibleComicsForPage(_page);
+    final subCount = EInkGridMetrics.pageCount(visible.length, _einkItemsPerPage);
+    if (_subPage + 1 < subCount) {
+      setState(() {
+        _subPage++;
+      });
+      storeState();
+    } else if (_maxPage == null || _page < _maxPage!) {
+      setState(() {
+        _error = null;
+        _page++;
+        _subPage = 0;
+        _jumpToLastSubPage = false;
+      });
+      storeState();
+    }
+  }
+
+  Widget buildEInkMode() {
+    final header = widget.einkHeader ?? widget.errorLeading;
+    final isLoaded = _data[_page] != null;
+    final visibleComics = isLoaded ? _visibleComicsForPage(_page) : const <Comic>[];
+    final briefMode = appdata.settings['comicDisplayMode'] == 'brief';
+    final scale = (appdata.settings['comicTileScale'] as num).toDouble();
+
+    Widget body;
+    if (_error != null) {
+      body = NetworkError(
+        withAppbar: false,
+        message: _error!,
+        retry: () {
+          setState(() {
+            _error = null;
+          });
+        },
+      );
+    } else if (!isLoaded) {
+      _loadPage(_page);
+      body = Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 12),
+            Text("${"Loading".tl} (${"Page".tl} $_page)..."),
+          ],
+        ),
+      );
+    } else {
+      body = LayoutBuilder(
+        builder: (context, constraints) {
+          final metrics = EInkGridMetrics.forComicGrid(
+            width: constraints.maxWidth,
+            height: constraints.maxHeight,
+            briefMode: briefMode,
+            scale: scale,
+          );
+          if (_einkItemsPerPage != metrics.itemsPerPage) {
+            _einkItemsPerPage = metrics.itemsPerPage;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) setState(() {});
+            });
+          }
+          final subCount =
+              EInkGridMetrics.pageCount(visibleComics.length, _einkItemsPerPage);
+          if (_jumpToLastSubPage) {
+            _subPage = subCount - 1;
+            _jumpToLastSubPage = false;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                storeState();
+                setState(() {});
+              }
+            });
+          } else {
+            _subPage = _subPage.clamp(0, subCount - 1);
+          }
+
+          if (visibleComics.isEmpty) {
+            return Center(
+              child: Text("Empty".tl, style: ts.s16),
+            );
+          }
+
+          final (start, end) = EInkGridMetrics.sliceRange(
+            _subPage,
+            visibleComics.length,
+            _einkItemsPerPage,
+          );
+          final slice = visibleComics.sublist(start, end);
+          return CustomScrollView(
+            physics: const NeverScrollableScrollPhysics(),
+            slivers: [
+              SliverGridComics(
+                comics: slice,
+                menuBuilder: widget.menuBuilder,
+              ),
+            ],
+          );
+        },
+      );
+    }
+
+    final subCount = isLoaded
+        ? EInkGridMetrics.pageCount(visibleComics.length, _einkItemsPerPage)
+        : 1;
+    final displaySub = (_jumpToLastSubPage ? subCount - 1 : _subPage)
+        .clamp(0, subCount - 1);
+    final canPrev = displaySub > 0 || _page > 1;
+    final canNext = (isLoaded && displaySub + 1 < subCount) ||
+        (_maxPage == null || _page < _maxPage!);
+    final pageLabel = subCount > 1
+        ? "$_page / ${_maxPage ?? '?'} · ${displaySub + 1}/$subCount"
+        : "$_page / ${_maxPage ?? '?'}";
+
+    return EInkPageTurnScope(
+      onPrev: _einkPrevPage,
+      onNext: _einkNextPage,
+      child: Column(
+        children: [
+          if (header != null) header,
+          Expanded(child: body),
+          EInkPageBar(
+            pageLabel: pageLabel,
+            canPrev: canPrev,
+            canNext: canNext,
+            onPrev: _einkPrevPage,
+            onNext: _einkNextPage,
+            includeBottomPadding: widget.includeBottomPadding,
+            onTapPage: (_maxPage == 1)
+                ? null
+                : () => showEInkJumpPageDialog(
+                      context: context,
+                      currentPage: _page,
+                      maxPage: _maxPage,
+                      onJump: (targetPage) {
+                        setState(() {
+                          _error = null;
+                          _page = targetPage;
+                          _subPage = 0;
+                          _jumpToLastSubPage = false;
+                        });
+                        storeState();
+                      },
+                    ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget buildPagingMode() {

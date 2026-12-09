@@ -5,6 +5,7 @@ import "package:venera/foundation/app.dart";
 import "package:venera/foundation/appdata.dart";
 import "package:venera/foundation/comic_source/comic_source.dart";
 import "package:venera/pages/search_result_page.dart";
+import "package:venera/utils/eink.dart";
 import "package:venera/utils/translations.dart";
 
 class AggregatedSearchPage extends StatefulWidget {
@@ -22,6 +23,9 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
   late final SearchBarController controller;
 
   var _keyword = "";
+
+  int _einkPage = 0;
+  int _einkSourcesPerPage = 2;
 
   @override
   void initState() {
@@ -43,6 +47,7 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
       onSearch: (text) {
         setState(() {
           _keyword = text;
+          _einkPage = 0;
         });
       },
     );
@@ -51,6 +56,9 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (EInk.enabled) {
+      return _buildEInkBody(context);
+    }
     return SmoothCustomScrollView(slivers: [
       SliverSearchBar(controller: controller),
       SliverList(
@@ -68,6 +76,87 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
         ),
       ),
     ]);
+  }
+
+  Widget _buildEInkBody(BuildContext context) {
+    final totalPages =
+        EInkGridMetrics.pageCount(sources.length, _einkSourcesPerPage);
+    if (_einkPage >= totalPages) {
+      _einkPage = totalPages - 1;
+    }
+
+    void onPrev() {
+      if (_einkPage > 0) {
+        setState(() {
+          _einkPage--;
+        });
+      }
+    }
+
+    void onNext() {
+      if (_einkPage + 1 < totalPages) {
+        setState(() {
+          _einkPage++;
+        });
+      }
+    }
+
+    return EInkPageTurnScope(
+      onPrev: onPrev,
+      onNext: onNext,
+      child: Scaffold(
+        body: Column(
+          children: [
+            AppSearchBar(controller: controller),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // Each source block is ~226px (ListTile 48 + Comic row 162 + bottom 16).
+                  final perPage = (constraints.maxHeight / 230).floor().clamp(1, 6);
+                  if (_einkSourcesPerPage != perPage) {
+                    _einkSourcesPerPage = perPage;
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) setState(() {});
+                    });
+                  }
+                  if (sources.isEmpty) {
+                    return Center(
+                      child: Text("No search results found".tl, style: ts.s16),
+                    );
+                  }
+                  final (start, end) = EInkGridMetrics.sliceRange(
+                    _einkPage,
+                    sources.length,
+                    _einkSourcesPerPage,
+                  );
+                  final pageSources = sources.sublist(start, end);
+                  return ListView(
+                    key: ValueKey("$_keyword-$_einkPage"),
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: EdgeInsets.zero,
+                    children: [
+                      for (final source in pageSources)
+                        _SliverSearchResult(
+                          key: ValueKey("${source.key}_$_keyword"),
+                          source: source,
+                          keyword: _keyword,
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            EInkPageBar(
+              pageLabel: "${_einkPage + 1} / $totalPages",
+              canPrev: _einkPage > 0,
+              canNext: _einkPage + 1 < totalPages,
+              onPrev: onPrev,
+              onNext: onNext,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -183,6 +272,7 @@ class _SliverSearchResultState extends State<_SliverSearchResult>
               height: _kComicHeight,
               width: double.infinity,
               child: Shimmer(
+                enabled: !EInk.enabled,
                 child: LayoutBuilder(builder: (context, constrains) {
                   var itemWidth = _comicWidth + _kLeftPadding;
                   var items = (constrains.maxWidth / itemWidth).ceil();

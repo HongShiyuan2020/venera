@@ -7,6 +7,7 @@ import 'package:venera/foundation/global_state.dart';
 import 'package:venera/foundation/res.dart';
 import 'package:venera/pages/comic_source_page.dart';
 import 'package:venera/pages/settings/settings_page.dart';
+import 'package:venera/utils/eink.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/translations.dart';
 
@@ -143,16 +144,34 @@ class _ExplorePageState extends State<ExplorePage>
       return buildEmpty();
     }
 
+    final isEInk = EInk.enabled;
+
     Widget tabBar = Material(
       child: AppTabBar(
         key: PageStorageKey(pages.toString()),
         tabs: pages.map((e) => buildTab(e)).toList(),
         controller: controller,
-        actionButton: TabActionButton(
-          icon: const Icon(Icons.add),
-          text: "Add".tl,
-          onPressed: addPage,
-        ),
+        actionButton: isEInk
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TabActionButton(
+                    icon: const Icon(Icons.refresh),
+                    text: "Refresh".tl,
+                    onPressed: refresh,
+                  ),
+                  TabActionButton(
+                    icon: const Icon(Icons.add),
+                    text: "Add".tl,
+                    onPressed: addPage,
+                  ),
+                ],
+              )
+            : TabActionButton(
+                icon: const Icon(Icons.add),
+                text: "Add".tl,
+                onPressed: addPage,
+              ),
       ),
     ).paddingTop(context.padding.top);
 
@@ -165,6 +184,7 @@ class _ExplorePageState extends State<ExplorePage>
               Expanded(
                 child: NotificationListener<ScrollNotification>(
                   onNotification: (notifications) {
+                    if (isEInk) return false;
                     if (notifications.metrics.axis == Axis.horizontal) {
                       if (!showFB) {
                         setState(() {
@@ -197,6 +217,9 @@ class _ExplorePageState extends State<ExplorePage>
                     removeTop: true,
                     child: TabBarView(
                       controller: controller,
+                      physics: isEInk
+                          ? const NeverScrollableScrollPhysics()
+                          : null,
                       children: pages.map((e) => buildBody(e)).toList(),
                     ),
                   ),
@@ -205,23 +228,24 @@ class _ExplorePageState extends State<ExplorePage>
             ],
           ),
         ),
-        Positioned(
-          right: 16,
-          bottom: 16,
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 150),
-            reverseDuration: const Duration(milliseconds: 150),
-            child: showFB ? buildFAB() : const SizedBox(),
-            transitionBuilder: (widget, animation) {
-              var tween = Tween<Offset>(
-                  begin: const Offset(0, 1), end: const Offset(0, 0));
-              return SlideTransition(
-                position: tween.animate(animation),
-                child: widget,
-              );
-            },
-          ),
-        )
+        if (!isEInk)
+          Positioned(
+            right: 16,
+            bottom: 16,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 150),
+              reverseDuration: const Duration(milliseconds: 150),
+              child: showFB ? buildFAB() : const SizedBox(),
+              transitionBuilder: (widget, animation) {
+                var tween = Tween<Offset>(
+                    begin: const Offset(0, 1), end: const Offset(0, 0));
+                return SlideTransition(
+                  position: tween.animate(animation),
+                  child: widget,
+                );
+              },
+            ),
+          )
       ],
     );
   }
@@ -297,6 +321,7 @@ class _SingleExplorePageState extends AutomaticGlobalState<_SingleExplorePage>
     } else if (data.loadPage != null || data.loadNext != null) {
       return ComicList(
         enablePageStorage: true,
+        includeBottomPadding: false,
         loadPage: data.loadPage,
         loadNext: data.loadNext,
         key: const PageStorageKey("comic_list"),
@@ -362,6 +387,9 @@ class _MixedExplorePage extends StatefulWidget {
 
 class _MixedExplorePageState
     extends MultiPageLoadingState<_MixedExplorePage, Object> {
+  int _einkPage = 0;
+  int _einkItemsPerPage = 1;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -369,7 +397,138 @@ class _MixedExplorePageState
   }
 
   void refresh() {
+    _einkPage = 0;
     reset();
+  }
+
+  List<_EInkExploreSlice> _buildEInkSlices(List<Object> data, int itemsPerPage) {
+    final slices = <_EInkExploreSlice>[];
+    final looseComics = <Comic>[];
+
+    void flushLoose() {
+      final visible = looseComics.where((c) => isBlocked(c) == null).toList();
+      if (visible.isEmpty) return;
+      final count = EInkGridMetrics.pageCount(visible.length, itemsPerPage);
+      for (var p = 0; p < count; p++) {
+        final (start, end) =
+            EInkGridMetrics.sliceRange(p, visible.length, itemsPerPage);
+        slices.add(
+          _EInkExploreSlice(
+            comics: visible.sublist(start, end),
+          ),
+        );
+      }
+      looseComics.clear();
+    }
+
+    for (var item in data) {
+      if (item is ExplorePagePart) {
+        flushLoose();
+        final visible = item.comics.where((c) => isBlocked(c) == null).toList();
+        final count = EInkGridMetrics.pageCount(visible.length, itemsPerPage);
+        for (var p = 0; p < count; p++) {
+          final (start, end) =
+              EInkGridMetrics.sliceRange(p, visible.length, itemsPerPage);
+          slices.add(
+            _EInkExploreSlice(
+              title: item.title,
+              viewMore: item.viewMore,
+              comics: visible.sublist(start, end),
+            ),
+          );
+        }
+      } else if (item is List<Comic>) {
+        looseComics.addAll(item);
+      }
+    }
+    flushLoose();
+    return slices;
+  }
+
+  Widget _buildEInkContent(BuildContext context, List<Object> data) {
+    final briefMode = appdata.settings['comicDisplayMode'] == 'brief';
+    final scale = (appdata.settings['comicTileScale'] as num).toDouble();
+    final slices = _buildEInkSlices(data, _einkItemsPerPage);
+    final total = slices.isEmpty ? 1 : slices.length;
+    if (_einkPage >= total) {
+      _einkPage = total - 1;
+    }
+
+    void onPrev() {
+      if (_einkPage > 0) {
+        setState(() {
+          _einkPage--;
+        });
+      }
+    }
+
+    void onNext() {
+      if (_einkPage + 1 < slices.length) {
+        setState(() {
+          _einkPage++;
+        });
+      } else if (haveNextPage && !isLoading) {
+        final prevCount = slices.length;
+        nextPage();
+        setState(() {
+          _einkPage = prevCount;
+        });
+      }
+    }
+
+    final current = slices.isEmpty ? null : slices[_einkPage];
+    final hasHeader = current?.title != null;
+
+    return EInkPageTurnScope(
+      onPrev: onPrev,
+      onNext: onNext,
+      child: Column(
+        children: [
+          if (hasHeader)
+            _EInkExplorePartHeader(
+              title: current!.title!,
+              viewMore: current.viewMore,
+            ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final metrics = EInkGridMetrics.forComicGrid(
+                  width: constraints.maxWidth,
+                  height: constraints.maxHeight,
+                  briefMode: briefMode,
+                  scale: scale,
+                );
+                if (_einkItemsPerPage != metrics.itemsPerPage) {
+                  _einkItemsPerPage = metrics.itemsPerPage;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) setState(() {});
+                  });
+                }
+                if (current == null || current.comics.isEmpty) {
+                  return Center(child: Text("Empty".tl, style: ts.s16));
+                }
+                return CustomScrollView(
+                  physics: const NeverScrollableScrollPhysics(),
+                  slivers: [
+                    SliverGridComics(comics: current.comics),
+                  ],
+                );
+              },
+            ),
+          ),
+          EInkPageBar(
+            pageLabel: isLoading
+                ? "${_einkPage + 1} / $total..."
+                : "${_einkPage + 1} / ${haveNextPage ? '$total+' : '$total'}",
+            canPrev: _einkPage > 0,
+            canNext: (_einkPage + 1 < slices.length) || (haveNextPage && !isLoading),
+            onPrev: onPrev,
+            onNext: onNext,
+            includeBottomPadding: false,
+          ),
+        ],
+      ),
+    );
   }
 
   Iterable<Widget> buildSlivers(BuildContext context, List<Object> data) sync* {
@@ -398,6 +557,9 @@ class _MixedExplorePageState
 
   @override
   Widget buildContent(BuildContext context, List<Object> data) {
+    if (EInk.enabled) {
+      return _buildEInkContent(context, data);
+    }
     return SmoothCustomScrollView(
       controller: widget.controller,
       slivers: [
@@ -491,10 +653,15 @@ class _MultiPartExplorePageState extends State<_MultiPartExplorePage> {
 
   String? message;
 
+  int _einkPage = 0;
+
+  int _einkItemsPerPage = 1;
+
   Map<String, dynamic> get state => {
         "loading": loading,
         "message": message,
         "parts": parts,
+        "einkPage": _einkPage,
       };
 
   void restoreState(dynamic state) {
@@ -502,6 +669,7 @@ class _MultiPartExplorePageState extends State<_MultiPartExplorePage> {
     loading = state["loading"];
     message = state["message"];
     parts = state["parts"];
+    _einkPage = (state["einkPage"] as int?) ?? 0;
   }
 
   void storeState() {
@@ -513,6 +681,7 @@ class _MultiPartExplorePageState extends State<_MultiPartExplorePage> {
       loading = true;
       message = null;
       parts = null;
+      _einkPage = 0;
     });
     storeState();
   }
@@ -569,6 +738,9 @@ class _MultiPartExplorePageState extends State<_MultiPartExplorePage> {
   }
 
   Widget buildPage() {
+    if (EInk.enabled) {
+      return _buildEInkMultiPartPage();
+    }
     return SmoothCustomScrollView(
       key: const PageStorageKey('scroll'),
       controller: widget.controller,
@@ -576,9 +748,178 @@ class _MultiPartExplorePageState extends State<_MultiPartExplorePage> {
     );
   }
 
+  Widget _buildEInkMultiPartPage() {
+    final briefMode = appdata.settings['comicDisplayMode'] == 'brief';
+    final scale = (appdata.settings['comicTileScale'] as num).toDouble();
+    final slices = <_EInkExploreSlice>[];
+    for (var part in parts!) {
+      final visible = part.comics.where((c) => isBlocked(c) == null).toList();
+      final count = EInkGridMetrics.pageCount(visible.length, _einkItemsPerPage);
+      for (var p = 0; p < count; p++) {
+        final (start, end) =
+            EInkGridMetrics.sliceRange(p, visible.length, _einkItemsPerPage);
+        slices.add(
+          _EInkExploreSlice(
+            title: part.title,
+            viewMore: part.viewMore,
+            comics: visible.sublist(start, end),
+          ),
+        );
+      }
+    }
+    final total = slices.isEmpty ? 1 : slices.length;
+    if (_einkPage >= total) {
+      _einkPage = total - 1;
+    }
+
+    void onPrev() {
+      if (_einkPage > 0) {
+        setState(() {
+          _einkPage--;
+        });
+        storeState();
+      }
+    }
+
+    void onNext() {
+      if (_einkPage + 1 < total) {
+        setState(() {
+          _einkPage++;
+        });
+        storeState();
+      }
+    }
+
+    final current = slices.isEmpty ? null : slices[_einkPage];
+
+    return EInkPageTurnScope(
+      onPrev: onPrev,
+      onNext: onNext,
+      child: Column(
+        children: [
+          if (current?.title != null)
+            _EInkExplorePartHeader(
+              title: current!.title!,
+              viewMore: current.viewMore,
+            ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final metrics = EInkGridMetrics.forComicGrid(
+                  width: constraints.maxWidth,
+                  height: constraints.maxHeight,
+                  briefMode: briefMode,
+                  scale: scale,
+                );
+                if (_einkItemsPerPage != metrics.itemsPerPage) {
+                  _einkItemsPerPage = metrics.itemsPerPage;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) setState(() {});
+                  });
+                }
+                if (current == null || current.comics.isEmpty) {
+                  return Center(child: Text("Empty".tl, style: ts.s16));
+                }
+                return CustomScrollView(
+                  physics: const NeverScrollableScrollPhysics(),
+                  slivers: [
+                    SliverGridComics(comics: current.comics),
+                  ],
+                );
+              },
+            ),
+          ),
+          EInkPageBar(
+            pageLabel: "${_einkPage + 1} / $total",
+            canPrev: _einkPage > 0,
+            canNext: _einkPage + 1 < total,
+            onPrev: onPrev,
+            onNext: onNext,
+            includeBottomPadding: false,
+            onTapPage: total > 1
+                ? () => showEInkJumpPageDialog(
+                      context: context,
+                      currentPage: _einkPage + 1,
+                      maxPage: total,
+                      onJump: (p) {
+                        setState(() {
+                          _einkPage = (p - 1).clamp(0, total - 1);
+                        });
+                        storeState();
+                      },
+                    )
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
+
   Iterable<Widget> _buildPage() sync* {
     for (var part in parts!) {
       yield* _buildExplorePagePart(part, widget.comicSourceKey);
     }
+  }
+}
+
+class _EInkExploreSlice {
+  const _EInkExploreSlice({
+    this.title,
+    this.viewMore,
+    required this.comics,
+  });
+
+  final String? title;
+  final PageJumpTarget? viewMore;
+  final List<Comic> comics;
+}
+
+class _EInkExplorePartHeader extends StatelessWidget {
+  const _EInkExplorePartHeader({
+    required this.title,
+    this.viewMore,
+  });
+
+  final String title;
+  final PageJumpTarget? viewMore;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: context.colorScheme.outlineVariant,
+            width: 0.8,
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
+          ),
+          if (viewMore != null)
+            OutlinedButton(
+              onPressed: () {
+                var ctx = App.mainNavigatorKey!.currentContext!;
+                viewMore!.jump(ctx);
+              },
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              child: Text("View more".tl),
+            ),
+        ],
+      ),
+    );
   }
 }

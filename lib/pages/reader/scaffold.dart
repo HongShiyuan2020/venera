@@ -140,13 +140,13 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
         if (!isOnChapterCommentsPage)
           buildStatusInfo(),
         AnimatedPositioned(
-          duration: const Duration(milliseconds: 180),
+          duration: EInk.animationDuration(const Duration(milliseconds: 180)),
           right: 16,
           bottom: showFloatingButtonValue == 0 ? -58 : 36,
           child: buildEpChangeButton(),
         ),
         AnimatedPositioned(
-          duration: const Duration(milliseconds: 180),
+          duration: EInk.animationDuration(const Duration(milliseconds: 180)),
           top: _isOpen ? 0 : -(kTopBarHeight + context.padding.top),
           left: 0,
           right: 0,
@@ -154,7 +154,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
           child: buildTop(),
         ),
         AnimatedPositioned(
-          duration: const Duration(milliseconds: 180),
+          duration: EInk.animationDuration(const Duration(milliseconds: 180)),
           bottom: _isOpen
               ? 0
               : -(kBottomBarHeight + MediaQuery.of(context).padding.bottom),
@@ -176,11 +176,15 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
       child: Container(
         padding: EdgeInsets.only(top: context.padding.top),
         decoration: BoxDecoration(
-          color: context.colorScheme.surface.toOpacity(0.92),
+          color: EInk.enabled
+              ? context.colorScheme.surface
+              : context.colorScheme.surface.toOpacity(0.92),
           border: Border(
             bottom: BorderSide(
-              color: Colors.grey.toOpacity(0.5),
-              width: 0.5,
+              color: EInk.enabled
+                  ? context.colorScheme.outline
+                  : Colors.grey.toOpacity(0.5),
+              width: EInk.enabled ? 1.0 : 0.5,
             ),
           ),
         ),
@@ -555,12 +559,16 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     return BlurEffect(
       child: Container(
         decoration: BoxDecoration(
-          color: context.colorScheme.surface.toOpacity(0.92),
+          color: EInk.enabled
+              ? context.colorScheme.surface
+              : context.colorScheme.surface.toOpacity(0.92),
           border: isOpen
               ? Border(
                   top: BorderSide(
-                    color: Colors.grey.toOpacity(0.5),
-                    width: 0.5,
+                    color: EInk.enabled
+                        ? context.colorScheme.outline
+                        : Colors.grey.toOpacity(0.5),
+                    width: EInk.enabled ? 1.0 : 0.5,
                   ),
                 )
               : null,
@@ -614,21 +622,41 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     return Positioned(
       bottom: 13,
       left: 25,
-      child: Stack(
-        children: [
-          Text(
-            text,
-            style: TextStyle(
-              fontSize: 14,
-              foreground: Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 1.4
-                ..color = context.colorScheme.onInverseSurface,
+      child: EInk.enabled
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: context.colorScheme.surface,
+                border: Border.all(
+                  color: context.colorScheme.outline,
+                  width: 0.8,
+                ),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                text,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: context.colorScheme.onSurface,
+                ),
+              ),
+            )
+          : Stack(
+              children: [
+                Text(
+                  text,
+                  style: TextStyle(
+                    fontSize: 14,
+                    foreground: Paint()
+                      ..style = PaintingStyle.stroke
+                      ..strokeWidth = 1.4
+                      ..color = context.colorScheme.onInverseSurface,
+                  ),
+                ),
+                Text(text),
+              ],
             ),
-          ),
-          Text(text),
-        ],
-      ),
     );
   }
 
@@ -701,11 +729,12 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
             );
           }
           if (key == "enableTurnPageByVolumeKey") {
-            if (appdata.settings.getReaderSetting(
-              context.reader.cid,
-              context.reader.type.sourceKey,
-              key,
-            )) {
+            if (EInk.enabled ||
+                appdata.settings.getReaderSetting(
+                  context.reader.cid,
+                  context.reader.type.sourceKey,
+                  key,
+                )) {
               context.reader.handleVolumeEvent();
             } else {
               context.reader.stopVolumeEvent();

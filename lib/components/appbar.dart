@@ -77,10 +77,21 @@ class _AppbarState extends State<Appbar> {
 
   @override
   Widget build(BuildContext context) {
+    final isEInk = EInk.enabled;
     var content = Container(
       decoration: BoxDecoration(
         color: widget.backgroundColor ??
-            context.colorScheme.surface.toOpacity(0.86),
+            (isEInk
+                ? context.colorScheme.surface
+                : context.colorScheme.surface.toOpacity(0.86)),
+        border: isEInk
+            ? Border(
+                bottom: BorderSide(
+                  color: context.colorScheme.outlineVariant,
+                  width: 1.0,
+                ),
+              )
+            : null,
       ),
       height: _kAppBarHeight + context.padding.top,
       child: Row(
@@ -112,6 +123,13 @@ class _AppbarState extends State<Appbar> {
         ],
       ).paddingTop(context.padding.top),
     );
+    if (isEInk) {
+      return Material(
+        color: context.colorScheme.surface,
+        elevation: 0,
+        child: content,
+      );
+    }
     if (widget.style == AppbarStyle.shadow) {
       return Material(
         color: context.colorScheme.surface,
@@ -225,6 +243,27 @@ class _MySliverAppBarDelegate extends SliverPersistentHeaderDelegate {
         )
       ],
     ).paddingTop(topPadding);
+
+    if (EInk.enabled) {
+      return SizedBox.expand(
+        child: Material(
+          color: context.colorScheme.surface,
+          elevation: 0,
+          borderRadius: BorderRadius.circular(radius),
+          child: Container(
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: context.colorScheme.outlineVariant,
+                  width: 1.0,
+                ),
+              ),
+            ),
+            child: body,
+          ),
+        ),
+      );
+    }
 
     if (style == AppbarStyle.blur) {
       return SizedBox.expand(
@@ -442,15 +481,23 @@ class _AppTabBarState extends State<AppTabBar> {
       0.0,
       scrollController.position.maxScrollExtent,
     );
-    scrollController.animateTo(
-      scrollOffset,
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeInOut,
-    );
+    if (EInk.enabled) {
+      scrollController.jumpTo(scrollOffset);
+    } else {
+      scrollController.animateTo(
+        scrollOffset,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeInOut,
+      );
+    }
   }
 
   void onTabClicked(int i) {
-    _controller.animateTo(i);
+    if (EInk.enabled) {
+      _controller.animateTo(i, duration: Duration.zero);
+    } else {
+      _controller.animateTo(i);
+    }
   }
 
   Widget buildTab(int i) {
@@ -833,11 +880,18 @@ class _SliverSearchBarDelegate extends SliverPersistentHeaderDelegate {
 }
 
 class AppSearchBar extends StatefulWidget {
-  const AppSearchBar({super.key, required this.controller, this.action});
+  const AppSearchBar({
+    super.key,
+    required this.controller,
+    this.action,
+    this.onChanged,
+  });
 
   final SearchBarController controller;
 
   final Widget? action;
+
+  final void Function(String)? onChanged;
 
   @override
   State<AppSearchBar> createState() => _SearchBarState();
@@ -896,6 +950,7 @@ class _SearchBarState extends State<AppSearchBar> with _SearchBarMixin {
                 onSubmitted: (text) {
                   _controller.onSearch?.call(text);
                 },
+                onChanged: widget.onChanged,
               ),
             ),
           ),
@@ -909,6 +964,7 @@ class _SearchBarState extends State<AppSearchBar> with _SearchBarMixin {
                       icon: const Icon(Icons.clear),
                       onPressed: () {
                         _editingController.clear();
+                        widget.onChanged?.call("");
                       },
                     );
             },

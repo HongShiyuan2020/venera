@@ -101,6 +101,13 @@ class ListLoadingIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (EInk.enabled) {
+      return SizedBox(
+        width: double.infinity,
+        height: 56,
+        child: Center(child: Text("${"Loading".tl}...", style: ts.s14)),
+      );
+    }
     return const SizedBox(
       width: double.infinity,
       height: 80,

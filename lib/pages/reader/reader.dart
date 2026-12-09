@@ -35,12 +35,12 @@ import 'package:venera/network/images.dart';
 import 'package:venera/pages/settings/settings_page.dart';
 import 'package:venera/utils/clipboard_image.dart';
 import 'package:venera/utils/data_sync.dart';
+import 'package:venera/utils/eink.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/file_type.dart';
 import 'package:venera/utils/io.dart';
 import 'package:venera/utils/tags_translation.dart';
 import 'package:venera/utils/translations.dart';
-import 'package:venera/utils/volume.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
@@ -219,11 +219,12 @@ class _ReaderState extends State<Reader>
     )) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersive);
     }
-    if (appdata.settings.getReaderSetting(
-      cid,
-      type.sourceKey,
-      'enableTurnPageByVolumeKey',
-    )) {
+    if (EInk.enabled ||
+        appdata.settings.getReaderSetting(
+          cid,
+          type.sourceKey,
+          'enableTurnPageByVolumeKey',
+        )) {
       handleVolumeEvent();
     }
     setImageCacheSize();
@@ -547,7 +548,7 @@ abstract mixin class _ImagePerPageHandler {
   }
 }
 
-abstract mixin class _VolumeListener {
+mixin _VolumeListener on State<Reader> {
   bool toNextPage();
 
   bool toPrevPage();
@@ -556,35 +557,49 @@ abstract mixin class _VolumeListener {
 
   bool toPrevChapter({bool toLastPage = false});
 
-  VolumeListener? volumeListener;
+  _ImageViewController? get _imageViewController;
+
+  PageTurnHandler? _pageTurnHandler;
 
   void onDown() {
+    if (_imageViewController?.handlePhysicalPageTurn(true) == true) {
+      return;
+    }
     if (!toNextPage()) {
       toNextChapter();
     }
   }
 
   void onUp() {
+    if (_imageViewController?.handlePhysicalPageTurn(false) == true) {
+      return;
+    }
     if (!toPrevPage()) {
       toPrevChapter(toLastPage: true);
     }
   }
 
   void handleVolumeEvent() {
-    if (!App.isAndroid) {
-      // Currently only support Android
-      return;
-    }
-    if (volumeListener != null) {
-      volumeListener?.cancel();
-    }
-    volumeListener = VolumeListener(onDown: onDown, onUp: onUp)..listen();
+    stopVolumeEvent();
+    _pageTurnHandler = PageTurnHandler(
+      onPrev: onUp,
+      onNext: onDown,
+      priority: 100,
+      isReader: true,
+      isActive: () =>
+          mounted &&
+          PageTurnKeyManager.isContextVisibleOnScreen(
+            context,
+            isRootRoute: true,
+          ),
+    );
+    PageTurnKeyManager.instance.register(_pageTurnHandler!);
   }
 
   void stopVolumeEvent() {
-    if (volumeListener != null) {
-      volumeListener?.cancel();
-      volumeListener = null;
+    if (_pageTurnHandler != null) {
+      PageTurnKeyManager.instance.unregister(_pageTurnHandler!);
+      _pageTurnHandler = null;
     }
   }
 }
@@ -620,8 +635,11 @@ abstract mixin class _ReaderLocation {
 
   void update();
 
-  bool enablePageAnimation(String cid, ComicType type) => appdata.settings
-      .getReaderSetting(cid, type.sourceKey, 'enablePageAnimation');
+  bool enablePageAnimation(String cid, ComicType type) {
+    if (EInk.enabled) return false;
+    return appdata.settings
+        .getReaderSetting(cid, type.sourceKey, 'enablePageAnimation');
+  }
 
   _ImageViewController? _imageViewController;
 
@@ -804,6 +822,9 @@ abstract interface class _ImageViewController {
   void handleLongPressUp(Offset location);
 
   void handleKeyEvent(KeyEvent event);
+
+  /// Returns true if handled (e.g., continuous mode viewport-step in E-Ink).
+  bool handlePhysicalPageTurn(bool forward);
 
   /// Returns true if the event is handled.
   bool handleOnTap(Offset location);

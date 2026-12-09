@@ -15,6 +15,7 @@ import 'package:venera/pages/comic_source_page.dart';
 import 'package:venera/pages/follow_updates_page.dart';
 import 'package:venera/pages/settings/settings_page.dart';
 import 'package:venera/utils/app_links.dart';
+import 'package:venera/utils/eink.dart';
 import 'package:venera/utils/handle_text_share.dart';
 import 'package:venera/utils/opencc.dart';
 import 'package:venera/utils/tags_translation.dart';
@@ -57,10 +58,13 @@ Future<void> init() async {
   if (App.isAndroid) {
     handleLinks();
     handleTextShare();
-    try {
-      await FlutterDisplayMode.setHighRefreshRate();
-    } catch(e) {
-      Log.error("Display Mode", "Failed to set high refresh rate: $e");
+    PageTurnKeyManager.instance.syncNativeConfig();
+    if (!EInk.enabled) {
+      try {
+        await FlutterDisplayMode.setHighRefreshRate();
+      } catch(e) {
+        Log.error("Display Mode", "Failed to set high refresh rate: $e");
+      }
     }
   }
   FlutterError.onError = (details) {

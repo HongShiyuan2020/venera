@@ -67,11 +67,19 @@ class PopUpWidget<T> extends PopupRoute<T> {
   }
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 350);
+  Duration get transitionDuration =>
+      EInk.enabled ? Duration.zero : const Duration(milliseconds: 350);
+
+  @override
+  Duration get reverseTransitionDuration =>
+      EInk.enabled ? Duration.zero : const Duration(milliseconds: 350);
 
   @override
   Widget buildTransitions(BuildContext context, Animation<double> animation,
       Animation<double> secondaryAnimation, Widget child) {
+    if (EInk.enabled) {
+      return child;
+    }
     return FadeTransition(
       opacity: animation.drive(
         Tween(begin: 0.0, end: 1.0).chain(CurveTween(curve: Curves.ease)),

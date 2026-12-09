@@ -35,6 +35,12 @@ import java.util.concurrent.atomic.AtomicInteger
 class MainActivity : FlutterFragmentActivity() {
     var volumeListen = VolumeListen()
     var listening = false
+    private var eInkKeysEnabled = false
+    private var customPrevKeyCode = 0
+    private var customNextKeyCode = 0
+    private var keyCaptureSink: EventChannel.EventSink? = null
+    private var lastKeyActionTime = 0L
+    private var lastConsumedKeyCode = 0
 
     private val storageRequestCode = 0x10
     private var storagePermissionRequest: ((Boolean) -> Unit)? = null
@@ -120,6 +126,13 @@ class MainActivity : FlutterFragmentActivity() {
                     res.success(null)
                 }
 
+                "setEInkKeyConfig" -> {
+                    eInkKeysEnabled = call.argument<Boolean>("enabled") ?: false
+                    customPrevKeyCode = call.argument<Int>("prevKeyCode") ?: 0
+                    customNextKeyCode = call.argument<Int>("nextKeyCode") ?: 0
+                    res.success(null)
+                }
+
                 "getDirectoryPath" -> {
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
@@ -155,6 +168,18 @@ class MainActivity : FlutterFragmentActivity() {
 
                 override fun onCancel(arguments: Any?) {
                     listening = false
+                }
+            })
+
+        val keyCaptureChannel = EventChannel(flutterEngine.dartExecutor.binaryMessenger, "venera/key_capture")
+        keyCaptureChannel.setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    keyCaptureSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    keyCaptureSink = null
                 }
             })
 
@@ -202,21 +227,91 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+    private fun resolvePageTurnDirection(keyCode: Int): Int {
+        // 1 = prev/up, 2 = next/down, 0 = unhandled
+        if (customPrevKeyCode > 0 && keyCode == customPrevKeyCode) {
+            return 1
+        }
+        if (customNextKeyCode > 0 && keyCode == customNextKeyCode) {
+            return 2
+        }
+        return when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> 1
+            KeyEvent.KEYCODE_VOLUME_DOWN -> 2
+            KeyEvent.KEYCODE_PAGE_UP -> 1
+            KeyEvent.KEYCODE_PAGE_DOWN -> 2
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (eInkKeysEnabled) 1 else 0
+            KeyEvent.KEYCODE_MEDIA_NEXT -> if (eInkKeysEnabled) 2 else 0
+            else -> 0
+        }
+    }
+
+    private fun isSystemReservedKey(keyCode: Int): Boolean {
+        return keyCode == KeyEvent.KEYCODE_BACK ||
+            keyCode == KeyEvent.KEYCODE_HOME ||
+            keyCode == KeyEvent.KEYCODE_POWER ||
+            keyCode == KeyEvent.KEYCODE_APP_SWITCH ||
+            keyCode == KeyEvent.KEYCODE_MENU
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+        val captureSink = keyCaptureSink
+        if (captureSink != null && !isSystemReservedKey(keyCode)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                lastConsumedKeyCode = keyCode
+                captureSink.success(
+                    mapOf(
+                        "keyCode" to keyCode,
+                        "keyName" to KeyEvent.keyCodeToString(keyCode)
+                    )
+                )
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_UP && keyCode == lastConsumedKeyCode) {
+                lastConsumedKeyCode = 0
+                return true
+            }
+            return true
+        }
+
         if (listening) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    volumeListen.down()
+            val direction = resolvePageTurnDirection(keyCode)
+            if (direction != 0) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (event.repeatCount == 0) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastKeyActionTime >= 120) {
+                            lastKeyActionTime = now
+                            if (direction == 1) {
+                                volumeListen.up()
+                            } else {
+                                volumeListen.down()
+                            }
+                        }
+                    }
                     return true
                 }
-
-                KeyEvent.KEYCODE_VOLUME_UP -> {
-                    volumeListen.up()
+                if (event.action == KeyEvent.ACTION_UP) {
                     return true
                 }
             }
         }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (listening && resolvePageTurnDirection(keyCode) != 0) {
+            return true
+        }
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (listening && resolvePageTurnDirection(keyCode) != 0) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     /// Ensure that the directory is accessible by dart:io

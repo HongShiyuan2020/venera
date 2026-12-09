@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +18,7 @@ import 'package:venera/network/app_dio.dart';
 import 'package:venera/pages/wireless_sync_page.dart';
 import 'package:venera/utils/data.dart';
 import 'package:venera/utils/data_sync.dart';
+import 'package:venera/utils/eink.dart';
 import 'package:venera/utils/io.dart';
 import 'package:venera/utils/translations.dart';
 import 'package:yaml/yaml.dart';
@@ -103,37 +105,39 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 200),
-              transitionBuilder: (child, animation) {
-                return LayoutBuilder(
-                  builder: (context, constrains) {
-                    return AnimatedBuilder(
-                      animation: animation,
-                      builder: (context, _) {
-                        var width = constrains.maxWidth;
-                        var value = animation.isForwardOrCompleted
-                            ? 1 - animation.value
-                            : 1;
-                        var left = width * value;
-                        return Stack(
-                          children: [
-                            Positioned(
-                              top: 0,
-                              bottom: 0,
-                              left: left,
-                              width: width,
-                              child: child,
-                            ),
-                          ],
-                        );
-                      },
-                    );
-                  },
-                );
-              },
-              child: buildRight(),
-            ),
+            child: EInk.enabled
+                ? buildRight()
+                : AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    transitionBuilder: (child, animation) {
+                      return LayoutBuilder(
+                        builder: (context, constrains) {
+                          return AnimatedBuilder(
+                            animation: animation,
+                            builder: (context, _) {
+                              var width = constrains.maxWidth;
+                              var value = animation.isForwardOrCompleted
+                                  ? 1 - animation.value
+                                  : 1;
+                              var left = width * value;
+                              return Stack(
+                                children: [
+                                  Positioned(
+                                    top: 0,
+                                    bottom: 0,
+                                    left: left,
+                                    width: width,
+                                    child: child,
+                                  ),
+                                ],
+                              );
+                            },
+                          );
+                        },
+                      );
+                    },
+                    child: buildRight(),
+                  ),
           )
         ],
       );
@@ -188,7 +192,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
       Widget content = AnimatedContainer(
         key: ValueKey(id),
-        duration: const Duration(milliseconds: 200),
+        duration: EInk.animationDuration(const Duration(milliseconds: 200)),
         width: double.infinity,
         height: 46,
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 0),

@@ -22,6 +22,7 @@ import 'package:venera/network/download.dart';
 import 'package:venera/network/cache.dart';
 import 'package:venera/pages/favorites/favorites_page.dart';
 import 'package:venera/pages/reader/reader.dart';
+import 'package:venera/utils/eink.dart';
 import 'package:venera/utils/file_type.dart';
 import 'package:venera/utils/io.dart';
 import 'package:venera/utils/tags_translation.dart';
@@ -78,6 +79,8 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
   bool isDownloaded = false;
 
   bool showFAB = false;
+
+  int? _einkTabIndex;
 
   @override
   void onReadEnd() {
@@ -174,6 +177,9 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
 
   @override
   Widget buildContent(BuildContext context, ComicDetails data) {
+    if (EInk.enabled) {
+      return _buildEInkContent(context, data);
+    }
     return Scaffold(
       floatingActionButton: showFAB
           ? FloatingActionButton(
@@ -204,6 +210,483 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
             ), // Add additional padding for FAB
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildEInkContent(BuildContext context, ComicDetails data) {
+    final hasChapters = comic.chapters != null && comic.chapters!.length > 0;
+    final hasRecommend = comic.recommend != null && comic.recommend!.isNotEmpty;
+    final hasThumbnails =
+        comic.thumbnails != null || comicSource.loadComicThumbnail != null;
+    final hasExtra = hasRecommend || hasThumbnails;
+
+    _einkTabIndex ??= hasChapters ? 0 : 1;
+    if (_einkTabIndex == 0 && !hasChapters) {
+      _einkTabIndex = 1;
+    }
+    if (_einkTabIndex == 2 && !hasExtra) {
+      _einkTabIndex = hasChapters ? 0 : 1;
+    }
+
+    final hasHistory = history != null && (history!.ep > 1 || history!.page > 1);
+    final cs = context.colorScheme;
+
+    String? lastReadingText;
+    if (history != null) {
+      final page = history!.page;
+      final ep = history!.ep;
+      final group = history!.group;
+      if (comic.chapters != null) {
+        var epName = "E$ep";
+        String? groupName;
+        try {
+          if (group == null) {
+            epName = comic.chapters!.titles.elementAt(
+              math.min(ep - 1, comic.chapters!.length - 1),
+            );
+          } else {
+            groupName = comic.chapters!.groups.elementAt(group - 1);
+            epName = comic.chapters!
+                .getGroupByIndex(group - 1)
+                .values
+                .elementAt(ep - 1);
+          }
+        } catch (_) {}
+        lastReadingText = groupName == null
+            ? "${"Last Reading".tl}: $epName P$page"
+            : "${"Last Reading".tl}: $groupName $epName P$page";
+      } else {
+        lastReadingText = "${"Last Reading".tl}: P$page";
+      }
+    }
+
+    Widget buildTabButton(int tabIdx, String label) {
+      final selected = _einkTabIndex == tabIdx;
+      return Expanded(
+        child: InkWell(
+          onTap: () {
+            if (_einkTabIndex != tabIdx) {
+              setState(() {
+                _einkTabIndex = tabIdx;
+              });
+            }
+          },
+          child: Container(
+            height: 38,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: selected ? cs.primary : cs.surface,
+              border: Border(
+                bottom: BorderSide(
+                  color: cs.outline,
+                  width: selected ? 2.0 : 1.0,
+                ),
+                right: BorderSide(color: cs.outlineVariant, width: 0.8),
+              ),
+            ),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: selected ? cs.onPrimary : cs.onSurface,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget tabBody;
+    if (_einkTabIndex == 0 && hasChapters) {
+      tabBody = _EInkComicChaptersPanel(
+        history: history,
+        chapters: comic.chapters!,
+        onSelectChapter: (ep) => read(ep),
+      );
+    } else if (_einkTabIndex == 2 && hasExtra) {
+      if (hasRecommend) {
+        tabBody = EInkPagedGridComics(comics: comic.recommend!);
+      } else {
+        tabBody = EInkPagedScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ListTile(title: Text("Preview".tl)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (var idx = 0; idx < (comic.thumbnails?.length ?? 0); idx++)
+                      InkWell(
+                        onTap: () => read(null, idx + 1),
+                        child: Container(
+                          width: 96,
+                          height: 140,
+                          decoration: BoxDecoration(
+                            border: Border.all(color: cs.outlineVariant),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: AnimatedImage(
+                            image: CachedImageProvider(
+                              comic.thumbnails![idx].split('@')[0],
+                              sourceKey: widget.sourceKey,
+                            ),
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+    } else {
+      tabBody = _buildEInkDetailsTab(context);
+    }
+
+    return Scaffold(
+      appBar: Appbar(
+        title: Text(comic.title),
+        actions: [
+          IconButton(
+            onPressed: showMoreActions,
+            icon: const Icon(Icons.more_horiz),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          // Compact comic header
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GestureDetector(
+                  onTap: () => _viewCover(context),
+                  onLongPress: () => _saveCover(context),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: cs.outlineVariant, width: 1.0),
+                    ),
+                    height: 108,
+                    width: 78,
+                    clipBehavior: Clip.antiAlias,
+                    child: AnimatedImage(
+                      image: CachedImageProvider(
+                        widget.cover ?? comic.cover,
+                        sourceKey: comic.sourceKey,
+                        cid: comic.id,
+                      ),
+                      width: double.infinity,
+                      height: double.infinity,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        comic.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        (ComicSource.find(comic.sourceKey)?.name) ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: ts.s12,
+                      ),
+                      if (lastReadingText != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          lastReadingText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          SizedBox(
+                            height: 32,
+                            child: FilledButton(
+                              onPressed: hasHistory ? continueRead : read,
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                              ),
+                              child: Text(
+                                hasHistory ? "Continue".tl : "Read".tl,
+                                style: ts.s12,
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            height: 32,
+                            child: OutlinedButton(
+                              onPressed: download,
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                              ),
+                              child: Text("Download".tl, style: ts.s12),
+                            ),
+                          ),
+                          SizedBox(
+                            height: 32,
+                            child: OutlinedButton(
+                              onPressed: openFavPanel,
+                              onLongPress: quickFavorite,
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                              ),
+                              child: Text(
+                                (isFavorite || isAddToLocalFav)
+                                    ? "${"Favorite".tl} ✓"
+                                    : "Favorite".tl,
+                                style: ts.s12,
+                              ),
+                            ),
+                          ),
+                          if (comicSource.commentsLoader != null)
+                            SizedBox(
+                              height: 32,
+                              child: OutlinedButton(
+                                onPressed: showComments,
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                child: Text(
+                                  "${"Comments".tl}${comic.commentCount != null ? ' (${comic.commentCount})' : ''}",
+                                  style: ts.s12,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Segmented tab bar
+          Container(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: cs.outline, width: 1.0),
+              ),
+            ),
+            child: Row(
+              children: [
+                if (hasChapters)
+                  buildTabButton(0, "${"Chapters".tl} (${comic.chapters!.length})"),
+                buildTabButton(1, "Details".tl),
+                if (hasExtra)
+                  buildTabButton(2, hasRecommend ? "Related".tl : "Preview".tl),
+              ],
+            ),
+          ),
+          Expanded(child: tabBody),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEInkDetailsTab(BuildContext context) {
+    final cs = context.colorScheme;
+    final enableTranslation =
+        App.locale.languageCode == 'zh' && comicSource.enableTagsTranslate;
+
+    Widget buildTag(String text, {VoidCallback? onTap, bool isTitle = false}) {
+      return InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: isTitle ? cs.primary : cs.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: isTitle ? cs.primary : cs.outlineVariant,
+              width: 1.0,
+            ),
+          ),
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: isTitle ? FontWeight.w600 : FontWeight.normal,
+              color: isTitle ? cs.onPrimary : cs.onSurface,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return EInkPagedScrollView(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SelectableText(
+              comic.title,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+            ),
+            if (comic.subTitle != null && comic.subTitle!.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              SelectableText(comic.subTitle!, style: ts.s14),
+            ],
+            if (comic.description != null &&
+                comic.description!.trim().isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text("Description".tl, style: ts.s16.bold),
+              const SizedBox(height: 6),
+              SelectableText(comic.description!),
+            ],
+            if (comic.stars != null) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  StarRating(value: comic.stars!, size: 22, onTap: starRating),
+                  const SizedBox(width: 8),
+                  Text(comic.stars!.toStringAsFixed(2)),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            for (var e in comic.tags.entries)
+              if (e.value.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      buildTag(e.key.ts(comicSource.key), isTitle: true),
+                      for (var tag in e.value)
+                        buildTag(
+                          enableTranslation
+                              ? TagsTranslation.translationTagWithNamespace(
+                                  tag,
+                                  e.key.toLowerCase(),
+                                )
+                              : tag,
+                          onTap: () => onTapTag(tag, e.key),
+                        ),
+                    ],
+                  ),
+                ),
+            if (comic.uploader != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    buildTag('Uploader'.tl, isTitle: true),
+                    buildTag(comic.uploader!),
+                  ],
+                ),
+              ),
+            if (comic.uploadTime != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    buildTag('Upload Time'.tl, isTitle: true),
+                    buildTag(comic.uploadTime!),
+                  ],
+                ),
+              ),
+            if (comic.updateTime != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    buildTag('Update Time'.tl, isTitle: true),
+                    buildTag(comic.updateTime!),
+                  ],
+                ),
+              ),
+            if (comic.maxPage != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    buildTag('Pages'.tl, isTitle: true),
+                    buildTag(comic.maxPage.toString()),
+                  ],
+                ),
+              ),
+            if (data!.isLiked != null || comicSource.commentsLoader != null) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (data!.isLiked != null)
+                    OutlinedButton.icon(
+                      onPressed: isLiking ? null : likeOrUnlike,
+                      icon: Icon(
+                        isLiked ? Icons.favorite : Icons.favorite_border,
+                        size: 18,
+                      ),
+                      label: Text(
+                        ((data!.likesCount != null)
+                                ? (data!.likesCount! + (isLiked ? 1 : 0))
+                                : (isLiked ? 'Liked'.tl : 'Like'.tl))
+                            .toString(),
+                      ),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: share,
+                    icon: const Icon(Icons.share, size: 18),
+                    label: Text("Share".tl),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 16),
+          ],
+        ),
       ),
     );
   }
@@ -863,26 +1346,65 @@ class _SelectDownloadChapter extends StatefulWidget {
 
 class _SelectDownloadChapterState extends State<_SelectDownloadChapter> {
   List<int> selected = [];
+  int _einkPage = 0;
+  int _einkItemsPerPage = 10;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: Appbar(
-        title: Text("Download".tl),
-        backgroundColor: context.colorScheme.surfaceContainerLow,
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: ListView.builder(
-              padding: EdgeInsets.zero,
-              itemCount: widget.eps.length,
-              itemBuilder: (context, i) {
-                return CheckboxListTile(
-                  title: Text(widget.eps[i]),
-                  value:
-                      selected.contains(i) || widget.downloadedEps.contains(i),
+    final isEInk = EInk.enabled;
+    final totalPages =
+        EInkGridMetrics.pageCount(widget.eps.length, _einkItemsPerPage);
+    if (_einkPage >= totalPages) {
+      _einkPage = totalPages - 1;
+    }
+
+    void onPrev() {
+      if (_einkPage > 0) {
+        setState(() {
+          _einkPage--;
+        });
+      }
+    }
+
+    void onNext() {
+      if (_einkPage + 1 < totalPages) {
+        setState(() {
+          _einkPage++;
+        });
+      }
+    }
+
+    Widget listWidget;
+    if (isEInk) {
+      listWidget = LayoutBuilder(
+        builder: (context, constraints) {
+          final perPage = (constraints.maxHeight / 52.0).floor().clamp(1, 30);
+          if (_einkItemsPerPage != perPage) {
+            _einkItemsPerPage = perPage;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) setState(() {});
+            });
+          }
+          final (start, end) = EInkGridMetrics.sliceRange(
+            _einkPage,
+            widget.eps.length,
+            _einkItemsPerPage,
+          );
+          return ListView.builder(
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.zero,
+            itemCount: end - start,
+            itemBuilder: (context, localIdx) {
+              final i = start + localIdx;
+              return SizedBox(
+                height: 52,
+                child: CheckboxListTile(
+                  title: Text(
+                    widget.eps[i],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  value: selected.contains(i) || widget.downloadedEps.contains(i),
                   onChanged: widget.downloadedEps.contains(i)
                       ? null
                       : (v) {
@@ -894,10 +1416,57 @@ class _SelectDownloadChapterState extends State<_SelectDownloadChapter> {
                             }
                           });
                         },
-                );
-              },
+                ),
+              );
+            },
+          );
+        },
+      );
+    } else {
+      listWidget = ListView.builder(
+        padding: EdgeInsets.zero,
+        itemCount: widget.eps.length,
+        itemBuilder: (context, i) {
+          return CheckboxListTile(
+            title: Text(widget.eps[i]),
+            value: selected.contains(i) || widget.downloadedEps.contains(i),
+            onChanged: widget.downloadedEps.contains(i)
+                ? null
+                : (v) {
+                    setState(() {
+                      if (selected.contains(i)) {
+                        selected.remove(i);
+                      } else {
+                        selected.add(i);
+                      }
+                    });
+                  },
+          );
+        },
+      );
+    }
+
+    final scaffold = Scaffold(
+      appBar: Appbar(
+        title: Text("Download".tl),
+        backgroundColor: isEInk
+            ? context.colorScheme.surface
+            : context.colorScheme.surfaceContainerLow,
+      ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: listWidget),
+          if (isEInk && totalPages > 1)
+            EInkPageBar(
+              pageLabel: "${_einkPage + 1} / $totalPages",
+              canPrev: _einkPage > 0,
+              canNext: _einkPage + 1 < totalPages,
+              onPrev: onPrev,
+              onNext: onNext,
+              includeBottomPadding: false,
+              compact: true,
             ),
-          ),
           Container(
             height: 50,
             decoration: BoxDecoration(
@@ -943,6 +1512,15 @@ class _SelectDownloadChapterState extends State<_SelectDownloadChapter> {
         ],
       ),
     );
+
+    if (!isEInk) return scaffold;
+    return EInkPageTurnScope(
+      isRootRoute: true,
+      priority: 85,
+      onPrev: onPrev,
+      onNext: onNext,
+      child: scaffold,
+    );
   }
 }
 
@@ -984,6 +1562,7 @@ class _ComicPageLoadingPlaceHolder extends StatelessWidget {
     }
 
     return Shimmer(
+      enabled: !EInk.enabled,
       color: context.isDarkMode ? Colors.grey.shade700 : Colors.white,
       child: Column(
         children: [

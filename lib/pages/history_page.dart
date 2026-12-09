@@ -4,6 +4,7 @@ import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/history.dart';
+import 'package:venera/utils/eink.dart';
 import 'package:venera/utils/translations.dart';
 
 class HistoryPage extends StatefulWidget {
@@ -244,7 +245,73 @@ class _HistoryPageState extends State<HistoryPage> {
         }
       },
       child: Scaffold(
-        body: SmoothCustomScrollView(
+        body: EInk.enabled
+            ? EInkPagedGridComics(
+                header: Appbar(
+                  leading: Tooltip(
+                    message: multiSelectMode ? "Cancel".tl : "Back".tl,
+                    child: IconButton(
+                      onPressed: () {
+                        if (multiSelectMode) {
+                          setState(() {
+                            multiSelectMode = false;
+                            selectedComics.clear();
+                          });
+                        } else {
+                          context.pop();
+                        }
+                      },
+                      icon: multiSelectMode
+                          ? const Icon(Icons.close)
+                          : const Icon(Icons.arrow_back),
+                    ),
+                  ),
+                  title: multiSelectMode
+                      ? Text(selectedComics.length.toString())
+                      : Text('History'.tl),
+                  actions: multiSelectMode ? selectActions : normalActions,
+                ),
+                comics: comics,
+                selections: selectedComics,
+                onLongPressed: null,
+                onTap: multiSelectMode
+                    ? (c, heroID) {
+                        setState(() {
+                          if (selectedComics.containsKey(c as History)) {
+                            selectedComics.remove(c);
+                          } else {
+                            selectedComics[c] = true;
+                          }
+                          if (selectedComics.isEmpty) {
+                            multiSelectMode = false;
+                          }
+                        });
+                      }
+                    : null,
+                badgeBuilder: (c) {
+                  return ComicSource.find(c.sourceKey)?.name;
+                },
+                menuBuilder: (c) {
+                  return [
+                    MenuEntry(
+                      icon: Icons.refresh,
+                      text: 'Refresh Info'.tl,
+                      onClick: () {
+                        _refreshHistory(c as History);
+                      },
+                    ),
+                    MenuEntry(
+                      icon: Icons.remove,
+                      text: 'Remove'.tl,
+                      color: context.colorScheme.error,
+                      onClick: () {
+                        _removeHistory(c as History);
+                      },
+                    ),
+                  ];
+                },
+              )
+            : SmoothCustomScrollView(
           slivers: [
             SliverAppbar(
               leading: Tooltip(

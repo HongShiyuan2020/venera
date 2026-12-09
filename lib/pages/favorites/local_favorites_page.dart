@@ -269,11 +269,417 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
 
   var scrollController = ScrollController();
 
+  Widget _buildEInkLocalFavorites(BuildContext context, String title) {
+    Widget header;
+    if (!searchMode && !multiSelectMode) {
+      header = Appbar(
+        leading: Tooltip(
+          message: "Folders".tl,
+          child: context.width <= _kTwoPanelChangeWidth
+              ? IconButton(
+                  icon: const Icon(Icons.menu),
+                  color: context.colorScheme.primary,
+                  onPressed: favPage.showFolderSelector,
+                )
+              : const SizedBox(),
+        ),
+        title: GestureDetector(
+          onTap: context.width < _kTwoPanelChangeWidth
+              ? favPage.showFolderSelector
+              : null,
+          child: Text(title),
+        ),
+        actions: [
+          Tooltip(
+            message: "Filter".tl,
+            child: IconButton(
+              icon: const Icon(Icons.sort_rounded),
+              onPressed: () {
+                showDialog(
+                  context: context,
+                  builder: (context) {
+                    return _LocalFavoritesFilterDialog(
+                      initReadFilterSelect: readFilterSelect,
+                      updateConfig: (readFilter) {
+                        setState(() {
+                          readFilterSelect = readFilter;
+                        });
+                        updateComics();
+                      },
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+          Tooltip(
+            message: "Search".tl,
+            child: IconButton(
+              icon: const Icon(Icons.search),
+              onPressed: () {
+                setState(() {
+                  keyword = "";
+                  searchMode = true;
+                  updateSearchResult();
+                });
+              },
+            ),
+          ),
+          if (!isAllFolder)
+            MenuButton(
+              entries: [
+                MenuEntry(
+                  icon: Icons.edit_outlined,
+                  text: "Rename".tl,
+                  onClick: () {
+                    showInputDialog(
+                      context: App.rootContext,
+                      title: "Rename".tl,
+                      hintText: "New Name".tl,
+                      onConfirm: (value) {
+                        var err = validateFolderName(value.toString());
+                        if (err != null) {
+                          return err;
+                        }
+                        LocalFavoritesManager().rename(
+                          widget.folder,
+                          value.toString(),
+                        );
+                        favPage.folderList?.updateFolders();
+                        favPage.setFolder(false, value.toString());
+                        return null;
+                      },
+                    );
+                  },
+                ),
+                MenuEntry(
+                  icon: Icons.reorder,
+                  text: "Reorder".tl,
+                  onClick: () {
+                    context.to(
+                      () {
+                        return _ReorderComicsPage(
+                          widget.folder,
+                          (comics) {
+                            this.comics = comics;
+                          },
+                        );
+                      },
+                    ).then(
+                      (value) {
+                        if (mounted) {
+                          setState(() {});
+                        }
+                      },
+                    );
+                  },
+                ),
+                MenuEntry(
+                  icon: Icons.upload_file,
+                  text: "Export".tl,
+                  onClick: () {
+                    var json = LocalFavoritesManager().folderToJson(
+                      widget.folder,
+                    );
+                    saveFile(
+                      data: utf8.encode(json),
+                      filename: "${widget.folder}.json",
+                    );
+                  },
+                ),
+                MenuEntry(
+                  icon: Icons.update,
+                  text: "Update Comics Info".tl,
+                  onClick: () {
+                    updateComicsInfo(widget.folder).then((newComics) {
+                      if (mounted) {
+                        setState(() {
+                          comics = newComics;
+                        });
+                      }
+                    });
+                  },
+                ),
+                MenuEntry(
+                  icon: Icons.delete_outline,
+                  text: "Delete Folder".tl,
+                  color: context.colorScheme.error,
+                  onClick: () {
+                    showConfirmDialog(
+                      context: App.rootContext,
+                      title: "Delete".tl,
+                      content: "Delete folder '@f' ?".tlParams({
+                        "f": widget.folder,
+                      }),
+                      btnColor: context.colorScheme.error,
+                      onConfirm: () {
+                        favPage.setFolder(false, null);
+                        LocalFavoritesManager().deleteFolder(widget.folder);
+                        favPage.folderList?.updateFolders();
+                      },
+                    );
+                  },
+                ),
+              ],
+            ),
+        ],
+      );
+    } else if (multiSelectMode) {
+      header = Appbar(
+        leading: Tooltip(
+          message: "Cancel".tl,
+          child: IconButton(
+            icon: const Icon(Icons.close),
+            onPressed: () {
+              setState(() {
+                multiSelectMode = false;
+                selectedComics.clear();
+              });
+            },
+          ),
+        ),
+        title: Text(
+          "Selected @c comics".tlParams({"c": selectedComics.length}),
+        ),
+        actions: [
+          MenuButton(entries: [
+            if (!isAllFolder)
+              MenuEntry(
+                icon: Icons.drive_file_move,
+                text: "Move to folder".tl,
+                onClick: () => favoriteOption('move'),
+              ),
+            if (!isAllFolder)
+              MenuEntry(
+                icon: Icons.copy,
+                text: "Copy to folder".tl,
+                onClick: () => favoriteOption('add'),
+              ),
+            MenuEntry(
+              icon: Icons.select_all,
+              text: "Select All".tl,
+              onClick: selectAll,
+            ),
+            MenuEntry(
+              icon: Icons.deselect,
+              text: "Deselect".tl,
+              onClick: _cancel,
+            ),
+            MenuEntry(
+              icon: Icons.flip,
+              text: "Invert Selection".tl,
+              onClick: invertSelection,
+            ),
+            if (!isAllFolder)
+              MenuEntry(
+                icon: Icons.delete_outline,
+                text: "Delete Comic".tl,
+                color: context.colorScheme.error,
+                onClick: () {
+                  showConfirmDialog(
+                    context: context,
+                    title: "Delete".tl,
+                    content: "Delete @c comics?"
+                        .tlParams({"c": selectedComics.length}),
+                    btnColor: context.colorScheme.error,
+                    onConfirm: () {
+                      _deleteComicWithId();
+                    },
+                  );
+                },
+              ),
+            MenuEntry(
+              icon: Icons.download,
+              text: "Download".tl,
+              onClick: downloadSelected,
+            ),
+          ]),
+        ],
+      );
+    } else {
+      header = Appbar(
+        leading: Tooltip(
+          message: "Cancel".tl,
+          child: IconButton(
+            icon: const Icon(Icons.close),
+            onPressed: () {
+              setState(() {
+                searchMode = false;
+              });
+            },
+          ),
+        ),
+        title: TextField(
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: "Search".tl,
+            border: const UnderlineInputBorder(),
+          ),
+          onChanged: (v) {
+            keyword = v;
+            searchHasUpper = keyword.contains(RegExp(r'[A-Z]'));
+            updateSearchResult();
+          },
+        ).paddingBottom(8).paddingRight(8),
+      );
+    }
+
+    if (isLoading) {
+      return Column(
+        children: [
+          header,
+          const Expanded(
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        ],
+      );
+    }
+
+    return EInkPagedGridComics(
+      header: header,
+      includeBottomPadding: false,
+      comics: searchMode ? searchResults : filterComics(comics),
+      selections: selectedComics,
+      menuBuilder: (c) {
+        return [
+          if (!isAllFolder)
+            MenuEntry(
+              icon: Icons.delete,
+              text: "Delete".tl,
+              onClick: () {
+                LocalFavoritesManager().deleteComicWithId(
+                  widget.folder,
+                  c.id,
+                  (c as FavoriteItem).type,
+                );
+              },
+            ),
+          MenuEntry(
+            icon: Icons.check,
+            text: "Select".tl,
+            onClick: () {
+              setState(() {
+                if (!multiSelectMode) {
+                  multiSelectMode = true;
+                }
+                if (selectedComics.containsKey(c as FavoriteItem)) {
+                  selectedComics.remove(c);
+                  _checkExitSelectMode();
+                } else {
+                  selectedComics[c] = true;
+                }
+                lastSelectedIndex = comics.indexOf(c);
+              });
+            },
+          ),
+          MenuEntry(
+            icon: Icons.download,
+            text: "Download".tl,
+            onClick: () {
+              downloadComic(c as FavoriteItem);
+              context.showMessage(message: "Download started".tl);
+            },
+          ),
+          if (appdata.settings["onClickFavorite"] == "viewDetail")
+            MenuEntry(
+              icon: Icons.menu_book_outlined,
+              text: "Read".tl,
+              onClick: () {
+                App.mainNavigatorKey?.currentContext?.to(
+                  () => ReaderWithLoading(id: c.id, sourceKey: c.sourceKey),
+                );
+              },
+            ),
+        ];
+      },
+      onTap: (c, heroID) {
+        if (multiSelectMode) {
+          setState(() {
+            if (selectedComics.containsKey(c as FavoriteItem)) {
+              selectedComics.remove(c);
+              _checkExitSelectMode();
+            } else {
+              selectedComics[c] = true;
+            }
+            lastSelectedIndex = comics.indexOf(c);
+          });
+        } else if (appdata.settings["onClickFavorite"] == "viewDetail") {
+          App.mainNavigatorKey?.currentContext?.to(
+            () => ComicPage(
+              id: c.id,
+              sourceKey: c.sourceKey,
+              cover: c.cover,
+              title: c.title,
+              heroID: heroID,
+            ),
+          );
+        } else {
+          App.mainNavigatorKey?.currentContext?.to(
+            () => ReaderWithLoading(id: c.id, sourceKey: c.sourceKey),
+          );
+        }
+      },
+      onLongPressed: (c, heroID) {
+        setState(() {
+          if (!multiSelectMode) {
+            multiSelectMode = true;
+            if (!selectedComics.containsKey(c as FavoriteItem)) {
+              selectedComics[c] = true;
+            }
+            lastSelectedIndex = comics.indexOf(c);
+          } else {
+            if (lastSelectedIndex != null) {
+              int start = lastSelectedIndex!;
+              int end = comics.indexOf(c as FavoriteItem);
+              if (start > end) {
+                int temp = start;
+                start = end;
+                end = temp;
+              }
+              for (int i = start; i <= end; i++) {
+                if (i == lastSelectedIndex) continue;
+                var comic = comics[i];
+                if (selectedComics.containsKey(comic)) {
+                  selectedComics.remove(comic);
+                } else {
+                  selectedComics[comic] = true;
+                }
+              }
+            }
+            lastSelectedIndex = comics.indexOf(c as FavoriteItem);
+          }
+          _checkExitSelectMode();
+        });
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     var title = favPage.folder ?? "Unselected".tl;
     if (title == _localAllFolderLabel) {
       title = "All".tl;
+    }
+
+    if (EInk.enabled) {
+      return PopScope(
+        canPop: !multiSelectMode && !searchMode,
+        onPopInvokedWithResult: (didPop, result) {
+          if (multiSelectMode) {
+            setState(() {
+              multiSelectMode = false;
+              selectedComics.clear();
+            });
+          } else if (searchMode) {
+            setState(() {
+              searchMode = false;
+              keyword = "";
+              updateComics();
+            });
+          }
+        },
+        child: _buildEInkLocalFavorites(context, title),
+      );
     }
 
     Widget body = SmoothCustomScrollView(

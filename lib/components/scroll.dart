@@ -159,7 +159,9 @@ class _SmoothScrollProviderState extends State<SmoothScrollProvider> {
           _controller,
           _isMouseScroll
               ? const NeverScrollableScrollPhysics()
-              : const BouncingScrollPhysics(),
+              : EInk.enabled
+                  ? const ClampingScrollPhysics()
+                  : const BouncingScrollPhysics(),
         ),
       ),
     );
@@ -350,7 +352,7 @@ class _AppScrollBarState extends State<AppScrollBar> {
               right: 0,
               child: AnimatedOpacity(
                 opacity: _isVisible ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 200),
+                duration: EInk.animationDuration(const Duration(milliseconds: 200)),
                 child: MouseRegion(
                   cursor: SystemMouseCursors.click,
                   onEnter: (_) => _showScrollbar(),
